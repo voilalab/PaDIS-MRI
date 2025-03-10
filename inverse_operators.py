@@ -11,6 +11,57 @@ from parbeam import *
 from functools import partial
 import math
 
+class MRI_utils_no_mask:
+    def __init__(self, maps):
+        """
+        Initialize MRI utilities without masking.
+        
+        Args:
+            maps: Sensitivity maps
+        """
+        self.maps = maps
+        # No mask parameter
+
+    def forward(self, x):
+        """
+        Forward operation: image to k-space without masking.
+        
+        Args:
+            x: Input image in real-valued tensor format [B, 2, H, W]
+        
+        Returns:
+            K-space data
+        """
+        # Convert real-valued input to complex
+        x_cplx = torch.view_as_complex(x.permute(0, -2, -1, 1).contiguous())[:, None, ...]
+        
+        # Apply sensitivity maps
+        coil_imgs = self.maps * x_cplx
+        
+        # Transform to k-space
+        coil_ksp = fft(coil_imgs)
+        
+        # No masking applied
+        return coil_ksp
+
+    def adjoint(self, y):
+        """
+        Adjoint operation: k-space to image without masking.
+        
+        Args:
+            y: Input k-space data
+        
+        Returns:
+            Reconstructed image
+        """
+        # No masking applied
+        coil_imgs = ifft(y)
+        
+        # Combine coil images
+        img_out = torch.sum(torch.conj(self.maps) * coil_imgs, dim=1)  # Sum over coil dimension
+        
+        return img_out[:, None, ...]
+
 class MRI_utils:
     def __init__(self, mask, maps):
         self.mask = mask
@@ -18,9 +69,11 @@ class MRI_utils:
 
     def forward(self,x):
         x_cplx = torch.view_as_complex(x.permute(0,-2,-1,1).contiguous())[:,None,...]
+        # print(f"x_cplx shape: {x_cplx.shape}")
+        # x_cplx = x
         coil_imgs = self.maps*x_cplx
-        coil_ksp = fft_custom(coil_imgs)
-        sampled_ksp = coil_ksp # self.mask*coil_ksp
+        coil_ksp = fft(coil_imgs)
+        sampled_ksp = self.mask*coil_ksp
         return sampled_ksp
 
     """
@@ -31,19 +84,27 @@ class MRI_utils:
     """
     def adjoint(self,y):
         sampled_ksp = self.mask*y
-        coil_imgs = ifft_custom(sampled_ksp)
+        # sampled_ksp = y
+        coil_imgs = ifft(sampled_ksp)
         img_out = torch.sum(torch.conj(self.maps)*coil_imgs,dim=1) #sum over coil dimension
 
         return img_out[:,None,...]
     
 
-def fft_custom(x):
-    fft_2d = torch.fft.fft2(x, norm="ortho")
-    return torch.fft.fftshift(fft_2d)
+def fft(x):
+    x = torch.fft.fft2(x, dim=(-2, -1), norm='ortho')
+    return x
 
-def ifft_custom(y):
-    y_ifft = torch.fft.ifftshift(y)
-    return torch.fft.ifft2(y_ifft, norm="ortho")
+def ifft(x):
+    x = torch.fft.ifft2(x, dim=(-2, -1), norm='ortho')
+    return x
+
+def fftmod(x):
+    x[...,::2,:] *= -1
+    x[...,:,::2] *= -1
+    return x
+
+
 
 class InverseOperator(object):
     def __init__(self, imsize, name, views=10, channels=1, blursize=5, scale_factor=2):
@@ -83,7 +144,7 @@ class InverseOperator(object):
         # x_cplx = torch.view_as_complex(x)
        #  print(x_cplx.shape)
 
-        Fx = fft_custom(x.squeeze(0))
+        Fx = fft(x.squeeze(0))
         # print(f"Fx shape: {Fx.shape}, mask shape: {mask.shape}")
         y = mask * Fx[None]               # PFx
         return y
@@ -108,7 +169,7 @@ class InverseOperator(object):
         #     return y
         # return NotImplementedError
         y = mask * y
-        x_transpose = ifft_custom(y.squeeze(0))
+        x_transpose = ifft(y.squeeze(0))
         return torch.abs(x_transpose[None])
 
     def Adagger(self, y, mask):
@@ -120,5 +181,5 @@ class InverseOperator(object):
         #     return y
 
         y = mask * y
-        x_transpose = ifft_custom(y.squeeze(0))
+        x_transpose = ifft(y.squeeze(0))
         return torch.abs(x_transpose[None])

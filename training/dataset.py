@@ -11,6 +11,26 @@ import dnnlib
 import scipy.io
 from scipy.io import loadmat
 import h5py
+import matplotlib.pyplot as plt
+
+def plotter(img, name):
+    """
+    Plot and save a complex image.
+    Handles various input shapes and ensures proper conversion.
+    """
+    outdir = '/home/rohan/ct_data/results_ct_rerun_jan22/'
+    
+    real_part = img[0]
+    imag_part = img[1]
+    magnitude = torch.sqrt(real_part**2 + imag_part**2)
+    
+    magnitude_np = magnitude.cpu().numpy()
+    plt.imshow(magnitude_np, cmap="gray")
+    plt.colorbar()
+    plt.title("Absolute value of the complex image")
+    plt.savefig(f"{outdir}_{name}.png")
+    plt.close()
+    
 
 try:
     import pyspng
@@ -344,6 +364,20 @@ class ImageFolderDatasetX(Dataset):
                                pad_width=((0, 0), (0, 0), (pad, pad), (pad, pad)), 
                                mode="constant", 
                                constant_values=0)
+        
+        # complex_image = self.all_data[0, 0] + 1j * self.all_data[0, 1]
+        # complex_tensor = torch.from_numpy(complex_image)
+        # abs_value = torch.abs(complex_tensor)
+        
+        # print(f"abs value shape: {abs_value.shape}")
+        
+        # plt.figure(figsize=(8, 8))
+        # plt.imshow(abs_value, cmap='viridis')
+        # plt.colorbar(label='Magnitude')
+        # plt.title('Absolute Value of Padded Complex Image')
+        # plt.axis('off')
+        # plt.tight_layout()
+        # plt.savefig("/home/rohan/ct_data/results_ct_rerun_jan22/zeropad.png")
     
         self.num_examples = self.all_data.shape[0]  # Number of examples.
         self.channels = self.all_data.shape[1]      # Should be 2 (real + imaginary).
@@ -385,15 +419,22 @@ class ImageFolderDatasetX(Dataset):
 
     def __getstate__(self):
         return dict(super().__getstate__(), _zipfile=None)
-
+    
     def _load_raw_image(self, raw_idx):
-        # pad_width = ((0,0), (self.pad, self.pad), (self.pad, self.pad))
+        pad_width = ((0,0), (self.pad, self.pad), (self.pad, self.pad))
         image = self.all_data[raw_idx]  # noisy_pt[x_est_gt] size: 2, 384, 384
-        # image = np.pad(image.copy(), pad_width, mode='constant', constant_values=0)
-        #print('padded image size ', image.shape)
-        # print(f"panda: {image.shape}")
-        # return np.concatenate([image]*self.channels, axis=0) #3 384 384
-        return image # 2 384 384
+        print(f"Loaded PADDED image size: {image.shape}")
+        plotter(torch.from_numpy(image), f"load_raw_image_{raw_idx}")
+        return image #2 384 384
+
+    # def _load_raw_image(self, raw_idx):
+    #     # pad_width = ((0,0), (self.pad, self.pad), (self.pad, self.pad))
+    #     image = self.all_data[raw_idx]  # noisy_pt[x_est_gt] size: 2, 384, 384
+    #     # image = np.pad(image.copy(), pad_width, mode='constant', constant_values=0)
+    #     #print('padded image size ', image.shape)
+    #     # print(f"panda: {image.shape}")
+    #     # return np.concatenate([image]*self.channels, axis=0) #3 384 384
+    #     return image # 2 384 384
 
     def _load_raw_labels(self):
         return NotImplementedError
