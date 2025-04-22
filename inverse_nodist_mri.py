@@ -18,6 +18,8 @@ import sys
 from inverse_operators import *
 from denoise_padding import denoisedFromPatches, getIndices, denoisedOverlap, denoisedTile
 
+torch.manual_seed(0)
+np.random.seed(0)
 
 def fftmod(x):
     x[...,::2,:] *= -1

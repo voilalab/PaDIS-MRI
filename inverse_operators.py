@@ -34,7 +34,7 @@ class MRI_utils_no_mask:
         """
         # Convert real-valued input to complex
         x_cplx = torch.view_as_complex(x.permute(0, -2, -1, 1).contiguous())[:, None, ...]
-        
+            
         # Apply sensitivity maps
         coil_imgs = self.maps * x_cplx
         
@@ -69,8 +69,7 @@ class MRI_utils:
 
     def forward(self,x):
         x_cplx = torch.view_as_complex(x.permute(0,-2,-1,1).contiguous())[:,None,...]
-        # print(f"x_cplx shape: {x_cplx.shape}")
-        # x_cplx = x
+            
         coil_imgs = self.maps*x_cplx
         coil_ksp = fft(coil_imgs)
         sampled_ksp = self.mask*coil_ksp
