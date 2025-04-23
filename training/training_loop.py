@@ -15,8 +15,13 @@ import dnnlib
 from torch_utils import distributed as dist
 from torch_utils import training_stats
 from torch_utils import misc
+import torchvision.utils as vutils
+import wandb
 
 from diffusers import AutoencoderKL
+
+# sys.path.append('/home/rohan/PaDIS')
+# from denoise_padding import denoisedFromPatches, getIndices
 
 sys.path.append('/home/rohan/PaDIS/training')
 from dataset import ImageFolderDataset2, ImageFolderDataset3, ImageFolderDataset5, ImageFolderDatasetX
@@ -24,6 +29,193 @@ from dataset import ImageFolderDataset2, ImageFolderDataset3, ImageFolderDataset
 def set_requires_grad(model, value):
     for param in model.parameters():
         param.requires_grad = value
+        
+        
+import torch
+import torch.nn.functional as F
+import numpy as np
+import tqdm
+import random
+
+
+def getIndices(spaced, patches, pad, psize, freezeindex = False):
+    a, b = 0, 0  # Default values when pad = 0
+    if pad > 0:
+        a = random.randint(0, pad-1)
+        b = random.randint(0, pad-1)
+    if freezeindex:
+        a = 0
+        b = 0
+    indices = []
+    for p in range(patches):
+        for q in range(patches):
+            indices.append([spaced[p]+a, spaced[p]+a+psize, spaced[q]+b, spaced[q]+b+psize])
+    return indices
+
+def denoisedFromPatches(net, x, t_hat, latents_pos, class_labels, indices, t_goal = -1, avg=1, spaced=[], wrong=False):
+    if len(spaced) > 1:
+        indices = getIndices(spaced, 5, 24, 56)
+    if wrong:
+        x_hat = x
+    else:
+        x_hat = torch.clone(x)
+    channels = len(x_hat[0,:,0,0])
+    N = len(x_hat[0,0,0,:])
+    psize = indices[0][1] - indices[0][0]
+    patches = len(indices)
+    pad = int((N - np.sqrt(patches)*psize))
+
+    output = torch.zeros_like(x_hat)
+    x_input = torch.zeros(patches, channels, psize, psize).to(torch.device('cuda'))
+    pos_input = torch.zeros(patches, 2, psize, psize).to(torch.device('cuda'))
+
+    for i in range(patches):
+        z = indices[i]
+        x_input[i,:,:,:] = torch.squeeze(x_hat[0,:,z[0]:z[1], z[2]:z[3]])
+        pos_input[i,:,:,:] = torch.squeeze(latents_pos[:,:,z[0]:z[1], z[2]:z[3]])
+    bigout = net(x_input, t_hat, pos_input, class_labels).to(torch.float64)
+
+    for i in range(patches):
+        z = indices[i]
+        x_patch = x_hat[0,:,z[0]:z[1], z[2]:z[3]]
+        output[0,:,z[0]:z[1], z[2]:z[3]] += bigout[i,:,:,:]
+        output[0,:,z[0]:z[1], z[2]:z[3]] -= x_patch
+    x_hat = x_hat + output
+
+    temp = t_goal + torch.randn_like(x_hat) * t_goal
+    temp[:,:,pad:N-pad, pad:N-pad] = x_hat[:,:,pad:N-pad, pad:N-pad]
+    return temp
+
+@torch.no_grad()
+def dps_uncond(
+    net,
+    batch_size=1,
+    resolution=384,
+    psize=96,
+    pad=96,                 # If you trained with padding, keep it; otherwise 0
+    num_steps=50,
+    sigma_min=0.003,
+    sigma_max=10,
+    rho=7,
+    device='cuda',
+    randn_like=torch.randn_like,
+):
+    """
+    Unconditional generation with a patch-based denoising approach (similar to your original dps),
+    but WITHOUT measurement consistency or extra MRI logic.
+
+    - net: your trained diffusion model (expects real+imag or however your channels are arranged).
+    - batch_size, channels, resolution: the shape of the images you want to sample.
+    - psize, pad: if you still want to do patch-based denoising, you can keep these.
+    - num_steps, sigma_min, sigma_max, rho: define the noise schedule and # of sampling steps.
+    - device: 'cuda' or 'cpu'.
+    """
+
+    # Switch to eval mode (so no dropout, etc.).
+    was_training = net.training
+    net.eval()
+
+    shape = (batch_size, 1, resolution, resolution)
+
+    x_init = torch.zeros(shape, dtype=torch.complex64, device=device)  # or you can skip x_init entirely
+    
+    if callable(randn_like):
+        x = sigma_max * randn_like(x_init)
+    else:
+        x = sigma_max * torch.randn_like(x_init)
+    
+    # latents = torch.randn([batch_size, 1, resolution, resolution], device=device)
+    # If you do zero padding:
+    if pad > 0:
+        x = F.pad(x, (pad, pad, pad, pad), 'constant', 0)
+
+    step_indices = torch.arange(num_steps, dtype=torch.float64, device=device)
+    t_steps = (
+        sigma_max ** (1 / rho)
+        + (step_indices / (num_steps - 1)) * (sigma_min ** (1 / rho) - sigma_max ** (1 / rho))
+    ) ** rho
+
+    # Round them if you use net.round_sigma etc. Then add a final zero:
+    t_steps = torch.cat([net.round_sigma(t_steps), torch.zeros_like(t_steps[:1])])
+
+    # w = len(latents[0, 0, 0, :])
+    patches = (resolution // psize) + 1  # if still doing patch-based
+    spaced = np.linspace(0, (patches - 1) * psize, patches, dtype=int)
+    
+    x_start = 0
+    y_start = 0
+    resolution = resolution + 2*pad
+    x_pos = torch.arange(x_start, x_start+resolution).view(1, -1).repeat(resolution, 1)
+    y_pos = torch.arange(y_start, y_start+resolution).view(-1, 1).repeat(1, resolution)
+    x_pos = (x_pos / (resolution - 1) - 0.5) * 2.
+    y_pos = (y_pos / (resolution - 1) - 0.5) * 2.
+    latents_pos = torch.stack([x_pos, y_pos], dim=0).to(device)
+    latents_pos = latents_pos.unsqueeze(0).repeat(1, 1, 1, 1)
+    
+    for i, (t_cur, t_next) in enumerate(zip(t_steps[:-1], t_steps[1:])):
+        alpha = 0.5 * t_cur ** 2
+        
+        for j in range(2):
+            indices = getIndices(spaced, patches, pad, psize)  # presumably your own function
+
+            x_ri = torch.view_as_real(x.squeeze(1)).permute(0, 3, 1, 2)  # Original logic
+            D_ri = denoisedFromPatches(net, x_ri, t_cur, latents_pos, None,  
+                                       indices, t_goal=0, wrong=False)
+
+            # Merge back to complex if needed:
+            D = torch.complex(D_ri[:, 0], D_ri[:, 1])  # shape [B,H,W]
+            D = D.unsqueeze(1)  # shape [B,1,H,W]
+            score = (D - x) / (t_cur ** 2)
+            z = randn_like(x)
+
+            if i < num_steps - 1:
+                x = x + alpha/2 * score + torch.sqrt(alpha) * z
+            else:
+                x = x + alpha/2 * score
+    if pad > 0:
+        x = x[:, :, pad:-pad, pad:-pad]
+
+    net.train(was_training)
+    return x.detach()
+
+def generate_uncond_grid(net, seeds, device, num_steps=65, resolution=384, psize=96, pad=96):
+    """
+    Generates a grid of unconditional samples from multiple seeds.
+    Returns a single image (as a CHW tensor) that you can log or save.
+    """
+    net.eval()
+    sample_list = []
+    for seed in seeds:
+        gen = torch.Generator(device=device).manual_seed(seed)
+
+        # Generate one unconditional sample:
+        sample_cplx = dps_uncond(
+            net=net,
+            batch_size=1,
+            resolution=resolution,
+            psize=psize,
+            pad=pad,
+            num_steps=num_steps,
+            sigma_min=0.003,
+            sigma_max=10,
+            rho=7,
+            device=device,
+            randn_like=lambda t: torch.randn_like(t, generator=gen)
+        )  # shape [1, 1, H, W] (complex)
+
+        # Convert to magnitude:
+        mag = torch.abs(sample_cplx.squeeze(0)).cpu()  # [1, H, W]
+        sample_list.append(mag)  # store [1, H, W] float
+
+    # Stack them along batch dimension: shape [N, 1, H, W]
+    all_samples = torch.stack(sample_list, dim=0)
+
+    # Optionally normalize or clamp to [0,1]:
+    all_samples = torch.clamp(all_samples, 0, 1)
+    grid = vutils.make_grid(all_samples, nrow=4, padding=2, normalize=False)
+
+    return grid
+
 
 #----------------------------------------------------------------------------
 
@@ -66,6 +258,14 @@ def training_loop(
     torch.backends.cudnn.allow_tf32 = False
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
+    
+    if dist.get_rank() == 0:  ### NEW
+        wandb.init(
+            project="PaDIS-MRI",
+            config={
+                "total_kimg": total_kimg
+            },
+        )
 
     # Select batch size per GPU.
     batch_gpu_total = batch_size // dist.get_world_size()
@@ -79,7 +279,11 @@ def training_loop(
     #dataset_obj = dnnlib.util.construct_class_by_name(**dataset_kwargs) # subclass of training.dataset.Dataset
     # mypath = '/home/rohan/PaDIS/training/processed_images.mat'
     # mypath = '/home/rohan/mri/x_est_gt_processed_images.mat'
-    mypath = '/data/datasets/fastmri/brain_train_384/32dB/noisy.pt'
+    
+    
+    # mypath = '/data/datasets/fastmri/brain_train_384/32dB/noisy.pt'
+    mypath = '/data/datasets/fastmri/brain_train_d384_s200/32dB/noisy.pt'
+    
     #this should contain a mat file with a variable called 'images' of size 256x256xH where H is the number of training images
     imsize = 384
     dataset_obj = ImageFolderDatasetX(mypath, imsize + 2*pad_width, pad=pad_width, channels=2, imsize=imsize)
@@ -135,7 +339,7 @@ def training_loop(
             sigma = torch.ones([batch_gpu], device=device)
             x_pos = torch.zeros([batch_gpu, 2, net.img_resolution, net.img_resolution], device=device)
             labels = torch.zeros([batch_gpu, net.label_dim], device=device)
-            # print(f"Shape of images: {images[:,:,pad_width:imsize+pad_width, pad_width:imsize+pad_width].shape}")  # Should be [batch_size, 2, 384, 384]
+            print(f"Shape of images: {images[:,:,pad_width:imsize+pad_width, pad_width:imsize+pad_width].shape}")  # Should be [batch_size, 2, 384, 384]
             # print(f"Shape of x_pos: {x_pos[:,:,pad_width:imsize+pad_width, pad_width:imsize+pad_width].shape}")
 
             misc.print_module_summary(net, [images[:,:,pad_width:imsize+pad_width, pad_width:imsize+pad_width], sigma, x_pos[:,:,pad_width:imsize+pad_width, pad_width:imsize+pad_width], labels], max_nesting=2)
@@ -205,6 +409,7 @@ def training_loop(
                 else:
                     patch_size = int(np.random.choice(patch_list, p=p_list))
 
+                # print(f"PATCH SIZE: {patch_size}")
                 batch_mul = batch_mul_dict[patch_size] #// batch_mul_dict[img_resolution]
                 images, labels = [], []
                 for _ in range(batch_mul):
@@ -263,6 +468,13 @@ def training_loop(
         fields += [f"reserved {training_stats.report0('Resources/peak_gpu_mem_reserved_gb', torch.cuda.max_memory_reserved(device) / 2**30):<6.2f}"]
         torch.cuda.reset_peak_memory_stats()
         dist.print0(' '.join(fields))
+        
+        if dist.get_rank() == 0:  ### NEW
+            wandb.log({
+                "loss": loss.mean().item(),
+                "kimg": cur_nimg / 1e3,
+                "tick": cur_tick,
+            }, step=cur_nimg)
 
         # Check for abort.
         if (not done) and dist.should_stop():
@@ -282,6 +494,47 @@ def training_loop(
             if dist.get_rank() == 0:
                 with open(os.path.join(run_dir, f'network-snapshot-{cur_nimg//1000:06d}.pkl'), 'wb') as f:
                     pickle.dump(data, f)
+                    
+                # seeds = [0, 1, 2, 3, 4, 5, 6, 7]
+                # grid_tensor = generate_uncond_grid(
+                #     net=ema,
+                #     seeds=seeds,
+                #     device=device,
+                #     num_steps=70,
+                #     resolution=384,
+                #     psize=96,
+                #     pad=96
+                # )
+                
+                # grid_np = grid_tensor.permute(1, 2, 0).numpy()
+                # wandb.log({"uncond_grid": [wandb.Image(grid_np, caption="Unconditional Grid")]}, step=cur_nimg)
+
+                ## NEW
+                samples_cplx = dps_uncond(
+                    net=ema,           # or net, but typically EMA is used for sampling
+                    batch_size=1,      # small batch
+                    resolution=384,    # match training
+                    psize=96,
+                    pad=96,
+                    num_steps=65,      # fewer steps for speed
+                    sigma_min=0.003,
+                    sigma_max=10,
+                    rho=7,
+                    device=device,
+                )
+                
+                samples_cpu = samples_cplx.cpu()
+                wandb_images = []
+                
+                for i, cplx_im in enumerate(samples_cpu):
+                    mag = torch.abs(cplx_im.squeeze(0)).numpy()
+                    mag_clip = np.clip(mag, 0, 1)
+                    # print(f"mag output: {mag.shape}")
+                    
+                    wandb_images.append(wandb.Image(mag_clip, caption=f"Uncond Sample {i} (mag)"))
+                    
+                wandb.log({"uncond_samples": wandb_images}, step=cur_nimg)
+                        
             del data # conserve memory
 
         # Save full dump of the training state.
