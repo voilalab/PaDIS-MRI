@@ -1636,7 +1636,7 @@ def main(network_pkl, image_size, outdir, image_dir, name, views, blursize, scal
     psnrarr = []
     ssimarr = []
     
-    for i in tqdm.tqdm(range(16, num_files)):
+    for i in tqdm.tqdm(range(100, num_files)):
         print("\nValidation Sample " + str(i+1) + ":\n")
         data_file = filepath + f"sample_{i}.pt"
         cont = torch.load(data_file)

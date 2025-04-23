@@ -337,7 +337,7 @@ def dps_whole_image_simple(
     sigma_min=0.004,
     sigma_max=10.0,
     rho=7,
-    zeta=3.0,         # measurement‐step size
+    zeta=6.0,         # measurement‐step size
     device='cuda',
     randn_like=torch.randn_like,
     verbose=True,
@@ -682,7 +682,7 @@ def main(network_pkl, image_size, outdir, image_dir, name, views, blursize, scal
     psnrarr = []
     ssimarr = []
     
-    for i in tqdm.tqdm(range(16, num_files)):
+    for i in tqdm.tqdm(range(4, num_files)):
         print("\nValidation Sample " + str(i+1) + ":\n")
         data_file = filepath + f"sample_{i}.pt"
         cont = torch.load(data_file)
