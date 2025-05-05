@@ -17,7 +17,7 @@ import matplotlib.pyplot as plt
 import sys
 from inverse_operators import *
 from denoise_padding import denoisedFromPatches, getIndices, denoisedOverlap, denoisedTile
-
+import torch.profiler
 torch.manual_seed(123)
 np.random.seed(123)
 
@@ -42,9 +42,14 @@ def fftmod(x):
     x[...,:,::2] *= -1
     return x
 
-def makeFigures(noisy2, denoised2, orig2, i, imsize=256):
-    out_dir = '/home/rohan/ct_data/results_ct_rerun_jan22/'
 
+def _nrmse(pred: np.ndarray, true: np.ndarray) -> float:
+    """
+    Compute the normalized root-mean-square error between pred and true.
+    """
+    return np.linalg.norm(pred - true) / np.linalg.norm(true)
+
+def makeFigures(noisy2, denoised2, orig2, i, out_dir='/home/rohan/ct_data/results_ct_rerun_jan22/', tag="022_patch", imsize=256, plot=True):
     # Process each input tensor.
     noisy_mag = torch.abs(noisy2.squeeze(0))
     denoised_mag = torch.abs(denoised2.squeeze(0))
@@ -66,27 +71,36 @@ def makeFigures(noisy2, denoised2, orig2, i, imsize=256):
     # Compute PSNR values.
     noisypsnr = psnr(noisy_np, orig_np, data_range=1)
     denoisedpsnr = psnr(denoised_np, orig_np, data_range=1)
+    
+    noisyssim = ssim(noisy_np, orig_np, data_range=1)
+    denoisedssim = ssim(denoised_np, orig_np, data_range=1)
+    
+    noisynrmse = _nrmse(noisy_np, orig_np)
+    denoisednrmse = _nrmse(denoised_np, orig_np)
 
-    # Plot the images.
-    plt.figure(figsize=(12, 6))
-    plt.subplot(1, 3, 1)
-    plt.imshow(noisy_np, cmap='gray')
-    plt.axis('off')
-    plt.title(f"FBP Recon\nPSNR: {noisypsnr:.2f}")
+    if plot:
+        # Plot the images.
+        plt.figure(figsize=(12, 6))
+        plt.subplot(1, 3, 1)
+        plt.imshow(noisy_np, cmap='gray')
+        plt.axis('off')
+        plt.title(f"Recon\nPSNR: {noisypsnr:.2f}")
 
-    plt.subplot(1, 3, 2)
-    plt.imshow(denoised_np, cmap='gray')
-    plt.axis('off')
-    plt.title(f"Diffusion Recon\nPSNR: {denoisedpsnr:.2f}")
+        plt.subplot(1, 3, 2)
+        plt.imshow(denoised_np, cmap='gray')
+        plt.axis('off')
+        plt.title(f"Diffusion Recon\nPSNR: {denoisedpsnr:.2f}")
 
-    plt.subplot(1, 3, 3)
-    plt.imshow(orig_np, cmap='gray')
-    plt.axis('off')
-    plt.title("Ground Truth")
-
-    plt.savefig(f"{out_dir}{i}_022_patch.png")
-    plt.show()
-    plt.close('all')
+        plt.subplot(1, 3, 3)
+        plt.imshow(orig_np, cmap='gray')
+        plt.axis('off')
+        plt.title("Ground Truth")
+        
+        plt.savefig(f"{out_dir}{i}_{tag}.png")
+        plt.show()
+        plt.close('all')
+    
+    return noisypsnr, denoisedpsnr, noisyssim, denoisedssim, noisynrmse, denoisednrmse
 
 def plotter(img, name):
     """
@@ -1293,6 +1307,10 @@ def dps2(net, latents, latents_pos, inverseop, measurement=None, randn_like=torc
     Diffusion-based reconstruction for MRI (patch‐based DPS).
     We’ve replaced the measurement‐consistency update with the SSE‑based likelihood gradient.
     """
+    
+    best_psnr = -1e9
+    best_step = -1
+    denoisedpsnr = 0.0
     net.eval()
     w = latents.shape[-1]
     patches = w // psize + 1
@@ -1309,18 +1327,23 @@ def dps2(net, latents, latents_pos, inverseop, measurement=None, randn_like=torc
                (sigma_min ** (1/rho) - sigma_max ** (1/rho))) ** rho
     t_steps = torch.cat([net.round_sigma(t_steps), torch.zeros_like(t_steps[:1])])
 
-    x = torch.nn.functional.pad(x_init, (pad, pad, pad, pad), "constant", 0).requires_grad_() #complex
+    x = torch.nn.functional.pad(x_init, (pad, pad, pad, pad), "constant", 0) #complex
 
-    for i, (t_cur, t_next) in tqdm.tqdm(enumerate(zip(t_steps[:-1], t_steps[1:])), total=len(t_steps)-1):
-        print(f"\n--- Diffusion step {i+1}/{num_steps} ---")
+    for i, (t_cur, t_next) in enumerate(zip(t_steps[:-1], t_steps[1:])):
+    #for i, (t_cur, t_next) in tqdm.tqdm(enumerate(zip(t_steps[:-1], t_steps[1:])), total=len(t_steps)-1):
+        # print(f"\n--- Diffusion step {i+1}/{num_steps} ---")
         alpha = 0.5 * t_cur ** 2
 
         for j in range(10):
+            # print(10*i + j)
             indices = getIndices(spaced, patches, pad, psize)
-            x_real = torch.view_as_real(x.squeeze(1)).permute(0, 3, 1, 2)
 
+            x = x.detach().requires_grad_(True)
+            
             # VE Noise injection
-            x_real_noisy = x_real + (t_cur * randn_like(x_real))
+            # print(f"t_cur: {t_cur}")
+            x_noisy = x + (t_cur * randn_like(x))
+            x_real_noisy = torch.view_as_real(x_noisy.squeeze(1)).permute(0, 3, 1, 2)
             
             # Model call
             if verbose: dplot(torch.complex(x_real_noisy[:, 0], x_real_noisy[:, 1]), f"{i}_{j}_a_x_model_in_iter")
@@ -1343,6 +1366,12 @@ def dps2(net, latents, latents_pos, inverseop, measurement=None, randn_like=torc
             residual_flat = residual.reshape(x.shape[0], -1)
             sse_ind = torch.norm(residual_flat, dim=-1)**2
             sse = torch.sum(sse_ind)
+            
+            # grad_cropped = -2 * inverseop.adjoint(residual)
+            # likelihood_grad = torch.nn.functional.pad(grad_cropped,
+            #                               (pad, pad, pad, pad),
+            #                               mode='constant',
+            #                               value=0)
 
             # gradient of SSE w.r.t. x_cplx
             likelihood_grad = torch.autograd.grad(outputs=sse, inputs=x)[0]
@@ -1359,9 +1388,244 @@ def dps2(net, latents, latents_pos, inverseop, measurement=None, randn_like=torc
             if verbose: dplot(x, f"{i}_{j}_d_completed_x_for")
             if verbose: print(f"    After diffusion update, x L2 norm: {torch.linalg.norm(x).item():.4f}")
 
-        if i > 84 and i % 2 == 0: makeFigures(x_init.squeeze(1), x[:, :, pad:pad+w, pad:pad+w].detach().squeeze(1), clean.squeeze(1), i)
+        if i % 2 == 0: 
+            _, denoisedpsnr, _, _, _, _ = makeFigures(x_init.squeeze(1), x[:, :, pad:pad+w, pad:pad+w].detach().squeeze(1), clean.squeeze(1), i, plot=False)
+            if denoisedpsnr > best_psnr:
+                best_psnr = denoisedpsnr
+                best_step = i
 
-    return x.detach()
+    return x.detach(), denoisedpsnr, best_psnr, best_step
+
+# def dps_dev(net, latents, latents_pos, inverseop, measurement=None, randn_like=torch.randn_like, num_steps=18,
+#          clean=None, sigma_min=0.005, sigma_max=0.05, rho=7, zeta=0.3, pad=96, psize=64,
+#          S_churn=0, S_min=0, S_max=float('inf'), S_noise=1, verbose=False):
+#     """
+#     Diffusion-based reconstruction for MRI (patch‐based DPS).
+#     We’ve replaced the measurement‐consistency update with the SSE‑based likelihood gradient.
+#     """
+    
+#     best_psnr = -1e9
+#     best_step = -1
+#     denoisedpsnr = 0.0
+#     net.eval()
+#     w = latents.shape[-1]
+#     patches = w // psize + 1
+#     spaced = np.linspace(0, (patches - 1) * psize, patches, dtype=int)
+    
+#     if verbose: print(f"True image width (w): {w}")
+#     if verbose: print(f"Number of patches: {patches}, spaced indices: {spaced}")
+
+#     x_init = inverseop.adjoint(measurement).detach()
+#     if verbose: print(f"Shape of x_init (before padding): {x_init.shape}")
+
+#     step_indices = torch.arange(num_steps, dtype=torch.float64, device=latents.device)
+#     t_steps = (sigma_max ** (1/rho) + step_indices / (num_steps - 1) *
+#                (sigma_min ** (1/rho) - sigma_max ** (1/rho))) ** rho
+#     t_steps = torch.cat([net.round_sigma(t_steps), torch.zeros_like(t_steps[:1])])
+
+#     x = torch.nn.functional.pad(x_init, (pad, pad, pad, pad), "constant", 0) #complex
+
+#     for i, (t_cur, t_next) in enumerate(zip(t_steps[:-1], t_steps[1:])):
+#     #for i, (t_cur, t_next) in tqdm.tqdm(enumerate(zip(t_steps[:-1], t_steps[1:])), total=len(t_steps)-1):
+#         # print(f"\n--- Diffusion step {i+1}/{num_steps} ---")
+#         alpha = 0.5 * t_cur ** 2
+
+#         for j in range(10):
+#             print(10*i + j)
+#             indices = getIndices(spaced, patches, pad, psize)
+
+#             x = x.detach().requires_grad_(True)
+            
+#             # VE Noise injection
+#             # print(f"t_cur: {t_cur}")
+#             x_noisy = x + (t_cur * randn_like(x))
+#             x_real_noisy = torch.view_as_real(x_noisy.squeeze(1)).permute(0, 3, 1, 2)
+            
+#             # Model call
+#             if verbose: dplot(torch.complex(x_real_noisy[:, 0], x_real_noisy[:, 1]), f"{i}_{j}_a_x_model_in_iter")
+#             D_real = denoisedFromPatches(net, x_real_noisy, t_cur, latents_pos, None, indices, t_goal=0, wrong=False)
+#             if verbose: dplot(torch.complex(D_real[:, 0], D_real[:, 1]), f"{i}_{j}_b_D_model_out_iter")
+
+#             # score function calculation
+#             D_cplx = torch.complex(D_real[:, 0], D_real[:, 1]).unsqueeze(1)
+#             score = (D_cplx - x) / t_cur ** 2
+#             if verbose: print(f"    Score computed with shape: {score.shape}")
+
+#             # diffusion step 
+#             if i < num_steps - 1:
+#                 x = x + (alpha/2) * score + torch.sqrt(alpha) * randn_like(x)
+#             else:
+#                 x = x + (alpha/2) * score
+
+#             if verbose: dplot(x, f"{i}_{j}_d_completed_x_for")
+#             if verbose: print(f"    After diffusion update, x L2 norm: {torch.linalg.norm(x).item():.4f}")
+        
+        
+#         x = x.detach().requires_grad_(True)
+#         x_real = torch.view_as_real(x.squeeze(1)).permute(0, 3, 1, 2)
+#         # crop back to unpadded region
+#         cropped = x_real[:, :, pad:pad+w, pad:pad+w]
+#         Ax      = inverseop.forward(cropped)             # A(x)
+#         resid   = measurement - Ax                       # y − A(x)
+#         resid_f = resid.reshape(resid.shape[0], -1)
+#         sse_ind = torch.norm(resid_f, dim=-1)**2         # per‐batch SSE
+#         sse     = torch.sum(sse_ind)                     # total SSE
+
+#         grad_sse = torch.autograd.grad(outputs=sse, inputs=x)[0]
+
+#         # one gentle global step
+#         denom = torch.sqrt(sse_ind)[:, None, None, None]
+#         x = x - (zeta / denom) * grad_sse
+
+#         if i % 2 == 0 and i > 50: 
+#             _, denoisedpsnr, _, _, _, _ = makeFigures(x_init.squeeze(1), x[:, :, pad:pad+w, pad:pad+w].detach().squeeze(1), clean.squeeze(1), i, plot=True, tag="022_dev")
+#             if denoisedpsnr > best_psnr:
+#                 best_psnr = denoisedpsnr
+#                 best_step = i
+
+#     return x.detach(), denoisedpsnr, best_psnr, best_step
+
+import torch
+
+def prox_data_consistency(
+    x_real,          # [B,2,w,w] real‐channels from the patch denoiser
+    y,               # [B,coils,w,w] complex k-space measurement
+    inverseop,       # your MRI operator with .forward(real→k-space) and .adjoint(k-space→real)
+    ζ: float,
+    cg_iters: int = 3,
+):
+    """
+    Solve   (I + ζ A^H A) u = x + ζ A^H y
+    via cg_iters of conjugate‐gradient in the cropped domain.
+
+    Returns u_real [B,2,w,w].
+    """
+    # Convert to complex [B,1,w,w]
+    x_cplx = torch.complex(x_real[:, 0], x_real[:, 1]).unsqueeze(1)
+
+    # Build RHS:    b = x + ζ A^H y
+    Ahy = inverseop.adjoint(y)                 # [B,1,w,w] complex
+    b   = x_cplx + ζ * Ahy
+
+    # Initialize
+    u    = x_cplx.clone()                       # current estimate
+    # residual r = b - (I + ζ A^H A) u
+    Au   = inverseop.forward(u.squeeze(1))      # [B,coils,w,w]
+    AHAu = inverseop.adjoint(Au).unsqueeze(1)   # [B,1,w,w]
+    r    = b - (u + ζ * AHAu)
+    p    = r.clone()
+    rsold = torch.sum((r.conj() * r).real)
+
+    for _ in range(cg_iters):
+        # Compute L·p = p + ζ A^H A p
+        Ap_fwd  = inverseop.forward(p.squeeze(1))          # [B,coils,w,w]
+        Ap_back = inverseop.adjoint(Ap_fwd).unsqueeze(1)    # [B,1,w,w]
+        Lp      = p + ζ * Ap_back
+
+        alpha = rsold / (torch.sum((p.conj() * Lp).real) + 1e-6)
+        u     = u + alpha * p
+        r     = r - alpha * Lp
+        rsnew = torch.sum((r.conj() * r).real)
+        if rsnew < 1e-8:
+            break
+        p     = r + (rsnew/rsold) * p
+        rsold = rsnew
+
+    # Convert back to [B,2,w,w] real‐channels and return
+    u_real = torch.view_as_real(u.squeeze(1)).permute(0, 3, 1, 2)
+    return u_real
+
+
+def dps_dev(net, latents, latents_pos, inverseop, measurement=None,
+            randn_like=torch.randn_like, num_steps=18,
+            clean=None, sigma_min=0.005, sigma_max=0.05, rho=7,
+            zeta=0.3, pad=96, psize=64,
+            S_churn=0, S_min=0, S_max=float('inf'), S_noise=1,
+            verbose=False):
+    """
+    Patch‐based DPS with linear ζ decay and small‐CG proximal steps.
+    Returns:
+      x_final, last_psnr, best_psnr_overall, best_step_idx
+    """
+    net.eval()
+    w = latents.shape[-1]
+    patches = w // psize + 1
+    spaced = np.linspace(0, (patches - 1) * psize, patches, dtype=int)
+
+    # ζ schedule endpoints
+    ζ_start = zeta
+    ζ_end   = 0.2 * zeta
+
+    # Initial guess: zero‐filled adjoint
+    x_init = inverseop.adjoint(measurement).detach()      # [B,1,w,w]
+    x = torch.nn.functional.pad(x_init, (pad, pad, pad, pad), "constant", 0)
+
+    # Build σ schedule
+    t_idx   = torch.arange(num_steps, dtype=torch.float64, device=latents.device)
+    t_steps = (sigma_max**(1/rho) +
+               t_idx/(num_steps-1)*(sigma_min**(1/rho)-sigma_max**(1/rho)))**rho
+    t_steps = torch.cat([net.round_sigma(t_steps),
+                         torch.zeros(1, dtype=torch.float64, device=latents.device)])
+
+    best_psnr  = -1e9
+    best_step  = -1
+    last_psnr  = 0.0
+
+    for i, (t_cur, t_next) in enumerate(zip(t_steps[:-1], t_steps[1:])):
+        alpha = 0.5 * t_cur**2
+        frac  = i / (num_steps - 1)
+        ζ_cur = ζ_start + (ζ_end - ζ_start) * frac
+
+        for j in range(10):
+            if verbose:
+                print(f"Step {i}.{j}")
+
+            # VE‐noise
+            x = x.detach().requires_grad_(True)
+            x_noisy = x + t_cur * randn_like(x)
+            x_real  = torch.view_as_real(x_noisy.squeeze(1)).permute(0,3,1,2)
+
+            # Patch denoiser → complex
+            D_real = denoisedFromPatches(
+                net, x_real, t_cur, latents_pos, None,
+                getIndices(spaced, patches, pad, psize),
+                t_goal=0, wrong=False
+            )
+            D_cplx = torch.complex(D_real[:,0], D_real[:,1]).unsqueeze(1)
+
+            # Score term
+            score = (D_cplx - x) / (t_cur**2)
+
+            cropped_x0hat = D_real if pad == 0 else D_real[:, :, pad:pad+w, pad:pad+w]
+            # Proximal data consistency on patch‐reconstructed image
+            x = prox_data_consistency(
+                cropped_x0hat, measurement, inverseop,
+                ζ=zeta, cg_iters=3
+            )
+
+            x = torch.complex(x_real[:,0], x_real[:,1]).unsqueeze(1)
+            
+            # Diffusion update
+            if i < num_steps - 1:
+                x = x + (alpha/2)*score + torch.sqrt(alpha)*randn_like(x)
+            else:
+                x = x + (alpha/2)*score
+
+        # Late-chain PSNR tracking
+        if i % 2 == 0 and i > int(0.9 * num_steps):
+            _, last_psnr = makeFigures(
+                x_init.squeeze(1),
+                x[..., pad:pad+w, pad:pad+w].detach().squeeze(1),
+                clean.squeeze(1),
+                i, plot=True
+            )
+            if last_psnr > best_psnr:
+                best_psnr = last_psnr
+                best_step = i
+
+    return x.detach(), last_psnr, best_psnr, best_step
+
+
 
 
 def dps3(net, latents, latents_pos, inverseop, measurement=None, randn_like=torch.randn_like, num_steps=18,
@@ -1575,6 +1839,7 @@ def set_requires_grad(model, value):
 @click.option('--image_size',                help='Sample resolution', metavar='INT',                                 type=int, default=None)
 @click.option('--pad',                help='Pad width', metavar='INT',                                 type=int, default=None)
 @click.option('--psize',                help='Patch size', metavar='INT',                                 type=int, default=None)
+@click.option('--dev',                help='Patch size', metavar='BOOL',                                 type=bool, default=False)
 
 #inverse operator options
 @click.option('--views',                help='Number of CT views', metavar='INT',                                type=click.IntRange(min=1), default=20, show_default=True)
@@ -1602,7 +1867,7 @@ def set_requires_grad(model, value):
 @click.option('--schedule',                help='Ablate noise schedule sigma(t)', metavar='vp|ve|linear',           type=click.Choice(['vp', 've', 'linear']))
 @click.option('--scaling',                 help='Ablate signal scaling s(t)', metavar='vp|none',                    type=click.Choice(['vp', 'none']))
 
-def main(network_pkl, image_size, outdir, image_dir, name, views, blursize, scale,channels, sigma, pad, psize,
+def main(network_pkl, image_size, outdir, image_dir, name, views, blursize, scale,channels, sigma, pad, psize, dev,
          device=torch.device('cuda'), **sampler_kwargs):
     # Load network.
     print(f'Loading network from "{network_pkl}"...')
@@ -1616,7 +1881,7 @@ def main(network_pkl, image_size, outdir, image_dir, name, views, blursize, scal
     
     # files = os.listdir(image_dir)
     # png_files = [file for file in files if file.endswith('.png')]
-    inverseop = InverseOperator(image_size, name, views=views, channels=channels, blursize=blursize, scale_factor=scale)
+    inverseop = InverseOperator(image_size)
 
     x_start = 0
     y_start = 0
@@ -1630,14 +1895,19 @@ def main(network_pkl, image_size, outdir, image_dir, name, views, blursize, scal
 
     # allclean = np.zeros((len(png_files), image_size, image_size, channels))
     # allrecon = np.zeros((len(png_files), image_size, image_size, channels))
-    print(f'Generating images to "{outdir}"...')
+    # print(f'Generating images to "{outdir}"...')
     totpsnr = 0
     totssim = 0
     psnrarr = []
     ssimarr = []
     
-    for i in tqdm.tqdm(range(100, num_files)):
-        print("\nValidation Sample " + str(i+1) + ":\n")
+    # test_set = [77]
+    test_set = [10, 100, 114, 65]
+
+    #for i in tqdm.tqdm(range(77, num_files)):
+    for m in range(len(test_set)):
+        i = test_set[m]
+        # print("\nValidation Sample " + str(i+1) + ":\n")
         data_file = filepath + f"sample_{i}.pt"
         cont = torch.load(data_file)
         
@@ -1654,20 +1924,28 @@ def main(network_pkl, image_size, outdir, image_dir, name, views, blursize, scal
         mri_inf_utils = MRI_utils(maps=s_maps, mask=mask)
         
         
-        print("gt_img ", gt_img.shape)
-        print("s_maps ", s_maps.shape)
-        print("fs_ksp ", fs_ksp.shape)
-        print("mask ", mask.shape)
+        # print("gt_img ", gt_img.shape)
+        # print("s_maps ", s_maps.shape)
+        # print("fs_ksp ", fs_ksp.shape)
+        # print("mask ", mask.shape)
         # print("adj_imag ", adj_img.shape) 
         
         latents = torch.randn([1, channels, image_size, image_size], device=device)
         sampler_kwargs = {key: value for key, value in sampler_kwargs.items() if value is not None}
-        print(f"pad: {pad}, psize: {psize}")
+        # print(f"pad: {pad}, psize: {psize}")
+        
+        if dev:
+            images, denoised_psnr, best_psnr, best_step = dps_dev(net, latents, latents_pos, mri_inf_utils, clean=gt_img, measurement=ksp, pad=pad, psize=psize, **sampler_kwargs)
         
         # images = dps_uncond_edm(net, ksp, gt_img, mri_inf_utils, device=device)
         # images = dps_full(net, latents, latents_pos, mri_inf_utils, measurement=ksp, clean=gt_img, pad=pad, psize=64, **sampler_kwargs)
-        images = dps2(net, latents, latents_pos, mri_inf_utils, clean=gt_img, measurement=ksp, pad=pad, psize=psize, **sampler_kwargs)
-                
+        images, denoised_psnr, best_psnr, best_step = dps2(net, latents, latents_pos, mri_inf_utils, clean=gt_img, measurement=ksp, pad=pad, psize=psize, **sampler_kwargs)
+        
+        base    = os.path.basename(network_pkl)        # e.g. "network-snapshot-000650.pkl"
+        no_ext  = os.path.splitext(base)[0] 
+        echo_ckpt = no_ext.split('-')[-1] 
+        print(f"METRICS,{echo_ckpt},{denoised_psnr:.4f},{best_psnr:.4f},{best_step}")     
+        
         # samples_cpu = samples_cplx.cpu()
         # wandb_images = []
         # out_dir = '/home/rohan/ct_data/results_ct_rerun_jan22/'

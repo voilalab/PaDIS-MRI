@@ -106,11 +106,8 @@ def fftmod(x):
 
 
 class InverseOperator(object):
-    def __init__(self, imsize, name, views=10, channels=1, blursize=5, scale_factor=2):
+    def __init__(self, imsize):
         self.imsize = imsize
-        self.name = name
-        self.views = views
-        self.channels = channels
         # if name == 'ct_parbeam':
         #     self.radon_sv = parbeam([imsize, imsize], views, 512)
         # elif name == 'ct_fanbeam':
