@@ -122,8 +122,8 @@ def dps_edm(
     save_dir=None,
     tag=None,
 ):  
-    #print(zeta)
-    
+    print(zeta)
+    print(num_steps)
     x_init = inverseop.adjoint(measurement).to(device)        # complex [B,1,H,W]
     x = x_init.clone()
     idx   = torch.arange(num_steps, dtype=torch.float64, device=device)
@@ -219,7 +219,9 @@ class DPSHyperEvaluator:
 
         all_indices = list(range(266))
         self.val_indices = sorted(random.sample(all_indices, val_count))
+        print(self.val_indices)
         self.val_dir = val_dir
+        self.R_levels = list(range(2,11))
         
         self.latents = torch.randn([1, 1, image_size, image_size], device=self.device)
         x_start = 0
@@ -232,14 +234,22 @@ class DPSHyperEvaluator:
         self.latents_pos = torch.stack([x_pos, y_pos], dim=0).to(self.device)
         self.latents_pos = self.latents_pos.unsqueeze(0).repeat(1, 1, 1, 1)
 
-    def _load_sample(self, idx: int, mask_override: int=None):
+    def _load_sample(self, idx: int, seed_ind: int=None):
         data = torch.load(os.path.join(self.val_dir, f"sample_{idx}.pt"))
         gt = data['gt'][None,None,...].cuda()
-        mask_id = mask_override if mask_override else self.mask_select
+        # mask_id = mask_override if mask_override else self.mask_select
         s_maps = fftmod(data['s_map'])[None,...].cuda()
         fs_ksp = fftmod(data['ksp'])[None,...].cuda()
-        mask_str = f"mask_{mask_id}"
-        mask = data[mask_str][None,...].cuda()
+        mask_str = f"mask_{self.mask_select}"
+        
+        if seed_ind is not None:
+            masks_tensor = data['masks']
+            r_idx = self.R_levels.index(self.mask_select)
+            mask2d = masks_tensor[r_idx, seed_ind]
+            mask = mask2d.unsqueeze(0).cuda()
+        else:
+            mask = data[mask_str][None,...].cuda()
+            
         ksp = mask * fs_ksp
         mri_inf_utils = MRI_utils(maps=s_maps, mask=mask)
         
@@ -367,7 +377,7 @@ class DPSHyperEvaluator:
                 recon_list = []
                 for mask in mask_list:
                     # 1) load sample for this mask, move to GPU
-                    meas, gt, invop = self._load_sample_mask(idx, mask)
+                    meas, gt, invop = self._load_sample(idx, mask)
                     meas = meas.cuda(gpu_id)
                     gt   = gt.cuda(gpu_id)
                     invop.maps  = invop.maps.cuda(gpu_id)
@@ -545,11 +555,23 @@ def main():
         seed=args.seed
     )
     
-    # best_zeta = opt.hyperparam_search()
-    
     best_zeta = args.zeta
     best_steps = args.steps
     print(f"Chosen ζ={best_zeta:.2f}, steps={best_steps}")
+    
+    # opt.evaluate_uncertainty(
+    #     mask_list=[0,1,2,3,4,5,6,7,8,9],  # whatever masks you want
+    #     zeta=args.zeta,
+    #     num_steps=args.steps,
+    #     pad=args.pad,
+    #     psize=args.psize,
+    #     algo=args.algo,
+    #     save_dir=os.path.join(args.save_dir, "uncertainty_run"),
+    #     gpus=args.gpus,
+    #     report_every=args.report_every
+    # )
+    
+    # best_zeta = opt.hyperparam_search()
     
     metrics = opt.evaluate(best_zeta, 
                            best_steps, 
@@ -569,18 +591,6 @@ def main():
     print(f"SSIM:  {ssim_mean:.4f} ± {ssim_std:.4f}")
     print(f"NRMSE: {nrmse_mean:.4f} ± {nrmse_std:.4f}")
     
-    
-#     opt.evaluate_uncertainty(
-#     mask_list=[0,1,2,3,4,5,6,7],  # whatever masks you want
-#     zeta=args.zeta,
-#     num_steps=args.steps,
-#     pad=args.pad,
-#     psize=args.psize,
-#     algo=args.algo,
-#     save_dir=os.path.join(args.save_dir, "uncertainty_run"),
-#     gpus=args.gpus,
-#     report_every=args.report_every
-# )
 
 if __name__ == "__main__":
     main()

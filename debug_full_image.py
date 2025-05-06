@@ -17,7 +17,6 @@ import matplotlib.pyplot as plt
 import sys
 from inverse_operators import *
 from denoise_padding import denoisedFromPatches, getIndices, denoisedOverlap, denoisedTile
-
 torch.manual_seed(123)
 np.random.seed(123)
 
@@ -35,8 +34,8 @@ def makeFigures(noisy2, denoised2, orig2, i, imsize=256):
     denoised_mag = torch.abs(denoised2.squeeze(0))
     orig_mag = torch.abs(orig2.squeeze(0))
     
-    plt.imshow(denoised_mag.cpu().numpy())
-    plt.savefig(f"{out_dir}_temp.png")
+    # plt.imshow(denoised_mag.cpu().numpy())
+    # plt.savefig(f"{out_dir}_temp.png")
 
     # Convert to NumPy arrays.
     noisy_np = noisy_mag.cpu().numpy()
@@ -53,25 +52,27 @@ def makeFigures(noisy2, denoised2, orig2, i, imsize=256):
     denoisedpsnr = psnr(denoised_np, orig_np, data_range=1)
 
     # Plot the images.
-    plt.figure(figsize=(12, 6))
-    plt.subplot(1, 3, 1)
-    plt.imshow(noisy_np, cmap='gray')
-    plt.axis('off')
-    plt.title(f"FBP Recon\nPSNR: {noisypsnr:.2f}")
+    # plt.figure(figsize=(12, 6))
+    # plt.subplot(1, 3, 1)
+    # plt.imshow(noisy_np, cmap='gray')
+    # plt.axis('off')
+    # plt.title(f"FBP Recon\nPSNR: {noisypsnr:.2f}")
 
-    plt.subplot(1, 3, 2)
-    plt.imshow(denoised_np, cmap='gray')
-    plt.axis('off')
-    plt.title(f"Diffusion Recon\nPSNR: {denoisedpsnr:.2f}")
+    # plt.subplot(1, 3, 2)
+    # plt.imshow(denoised_np, cmap='gray')
+    # plt.axis('off')
+    # plt.title(f"Diffusion Recon\nPSNR: {denoisedpsnr:.2f}")
 
-    plt.subplot(1, 3, 3)
-    plt.imshow(orig_np, cmap='gray')
-    plt.axis('off')
-    plt.title("Ground Truth")
+    # plt.subplot(1, 3, 3)
+    # plt.imshow(orig_np, cmap='gray')
+    # plt.axis('off')
+    # plt.title("Ground Truth")
 
-    plt.savefig(f"{out_dir}{i}_021_fastmriedm2.png")
-    plt.show()
-    plt.close('all')
+    # plt.savefig(f"{out_dir}{i}_021_fastmriedm2.png")
+    # plt.show()
+    # plt.close('all')
+    
+    return noisypsnr, denoisedpsnr
 
 def plotter(img, name):
     """
@@ -135,103 +136,6 @@ def measurement_cond_fn(ksp_measured, x_prev, x0hat, inverseop, pad=96, w=256):
     norm = torch.linalg.norm(difference)
     norm_grad = torch.autograd.grad(outputs=norm, inputs=x_prev)[0]
     return norm_grad
-
-# def dps_whole_image(
-#     net,
-#     measurement,
-#     clean,
-#     inverseop,
-#     batch_size=1,
-#     resolution=384,
-#     num_steps=96,
-#     sigma_min=0.004,
-#     sigma_max=10,
-#     rho=7,
-#     l_ss=3.0,  # likelihood step size (same as zeta in your original code)
-#     inner_steps=10,  # Number of inner loop iterations
-#     device='cuda',
-#     randn_like=torch.randn_like,
-#     verbose=True,
-#     class_labels=None,
-# ):
-    
-#     was_training = net.training
-#     net.eval()
-    
-#     x_init = inverseop.adjoint(measurement).detach()
-    
-#     step_indices = torch.arange(num_steps, dtype=torch.float64, device=device)
-#     t_steps = (
-#         sigma_max ** (1 / rho)
-#         + (step_indices / (num_steps - 1)) * (sigma_min ** (1 / rho) - sigma_max ** (1 / rho))
-#     ) ** rho
-    
-#     def s_fn(sigma): return 1 / torch.sqrt(1 + sigma ** 2)
-#     def s_deriv_fn(sigma): return -sigma / (1 + sigma ** 2) ** 1.5
-    
-#     t_steps = torch.cat([net.round_sigma(t_steps), torch.zeros_like(t_steps[:1])])
-    
-#     x = x_init.clone()
-    
-#     # Main sampling loop
-#     for i, (t_cur, t_next) in enumerate(zip(t_steps[:-1], t_steps[1:])):
-#         t_cur = t_cur.float()
-#         t_next = t_next.float()
-#         sigma = t_cur**2
-        
-#         h = t_next - t_cur
-        
-#         for j in range(inner_steps):
-#             x = x.detach().requires_grad_(True)
-            
-#             if torch.is_complex(x):
-#                 x_real = torch.view_as_real(x.squeeze(1)).permute(0, 3, 1, 2)
-#             else:
-#                 x_real = x
-            
-#             dplot(torch.complex(x_real[:, 0], x_real[:, 1]), f"{i}_{j}_a_x_model_in_iter")
-#             denoised = net(x_real, sigma)
-            
-            
-#             dplot(torch.complex(denoised[:, 0], denoised[:, 1]), f"{i}_{j}_b_D_model_out_iter")
-
-#             if torch.is_complex(x):
-#                 denoised_cplx = torch.complex(denoised[:, 0], denoised[:, 1]).unsqueeze(1)
-#             else:
-#                 denoised_cplx = denoised
-                
-#             score = (x - denoised_cplx) / sigma
-          
-#             d_prior = score
-            
-#             E_x_start = denoised  # This is the denoised estimate
-            
-#             Ax = inverseop.forward(E_x_start) # dim of 16 problem
-            
-#             residual = measurement - Ax
-            
-#             residual_flat = residual.reshape(x.shape[0], -1)
-#             sse_ind = torch.norm(residual_flat, dim=-1)**2
-#             sse = torch.sum(sse_ind)
-            
-            
-#             likelihood_score = torch.autograd.grad(outputs=sse, inputs=x)[0]
-            
-#             if j < inner_steps - 1:
-#                 x = x - (l_ss / torch.sqrt(sse_ind)[:,None,None,None]) * likelihood_score
-#             else:
-#                 x_next = x + h * d_prior - (l_ss / torch.sqrt(sse_ind)[:,None,None,None]) * likelihood_score
-#                 x = x_next
-            
-#             dplot(x, f"{i}_{j}_c_completed_x_for")
-#             if verbose and (j == inner_steps - 1 or j % 5 == 0):
-#                 print(f"Outer step: {i}, Inner step: {j}, Noise: {sigma:.3e}, SSE: {sse.item():.3e}")
-        
-#         if i % 2 == 0 or i == num_steps - 1:
-#             makeFigures(x_init.squeeze(1), x.squeeze(1).detach(), clean.squeeze(1), i)
-    
-#     net.train(was_training)
-#     return x
 
 
 import math
@@ -333,15 +237,21 @@ def dps_whole_image_simple(
     measurement,      # [B,1,H,W], complex
     clean,            # [B,1,H,W], complex (for logging)
     inverseop,        # has .forward(real→k‑space) and .adjoint(k‑space→image)
-    num_steps=1100,
+    num_steps=1010,
     sigma_min=0.004,
     sigma_max=10.0,
     rho=7,
-    zeta=6.0,         # measurement‐step size
+    zeta=0.5,         # measurement‐step size
     device='cuda',
     randn_like=torch.randn_like,
     verbose=True,
-):
+):  
+
+    #print(zeta)
+    #print(num_steps)
+    best_psnr = -1e9
+    best_step = -1
+    
     net.eval()
     x_init = inverseop.adjoint(measurement).to(device)        # complex [B,1,H,W]
     x = x_init.clone()
@@ -389,150 +299,25 @@ def dps_whole_image_simple(
         else:
             x = x_mid
         
-        print(i)
+        # print(i)
         # if verbose: print(f"    After diffusion update, x L2 norm: {torch.linalg.norm(x).item():.4f}")
         
-        if i % 10 == 0 or i == num_steps-1:
-            makeFigures(
+        if i % 2 == 0 or i == num_steps-1:
+            noisypsnr, denoisedpsnr = makeFigures(
                 x_init.squeeze(1),
                 x.squeeze(1).detach(),
                 clean.squeeze(1),
                 i
             )
-    
-    return x.detach()
-
-
-
-
-def dps_whole_image2(
-    net,
-    measurement,
-    clean,
-    inverseop,
-    batch_size=1,
-    resolution=384,
-    num_steps=96,
-    sigma_min=0.004,
-    sigma_max=10,
-    rho=7,
-    zeta=3.0,  # Renamed from l_ss to zeta for consistency with patch-based approach
-    inner_steps=10,  # Number of inner loop iterations
-    device='cuda',
-    randn_like=torch.randn_like,
-    verbose=True,
-    class_labels=None,
-):
-    """
-    Diffusion Posterior Sampling for whole-image model, modified to use fixed step size
-    for direct comparison with patch-based approach.
-    """
-    # Setup
-    net.eval()
-    
-    x_init = inverseop.adjoint(measurement).detach()
-    step_indices = torch.arange(num_steps, dtype=torch.float64, device=device)
-    t_steps = (
-        sigma_max ** (1 / rho)
-        + (step_indices / (num_steps - 1)) * (sigma_min ** (1 / rho) - sigma_max ** (1 / rho))
-    ) ** rho
-    t_steps = torch.cat([net.round_sigma(t_steps), torch.zeros_like(t_steps[:1])])
-    
-    x = x_init.clone()
-    
-    # Store metrics for tracking progress
-    psnr_values = []
-    
-    # Main sampling loop
-    for i, (t_cur, t_next) in enumerate(zip(t_steps[:-1], t_steps[1:])):
-        # Convert to float for network processing
-        t_cur = t_cur.float()
-        t_next = t_next.float()
-        
-        # Current noise level (sigma)
-        sigma = t_cur**2
-        
-        # Time step for Euler update
-        h = t_next - t_cur
-        
-        # For calculating alpha similar to patch-based version
-        alpha = 0.5 * t_cur ** 2
-        
-        # Adding inner loop - multiple iterations per noise level
-        for j in range(inner_steps):
-            # Start tracking gradients for this step
-            x = x.detach().requires_grad_(True)
             
-            # Convert to real representation for the network
-            if torch.is_complex(x):
-                x_real = torch.view_as_real(x.squeeze(1)).permute(0, 3, 1, 2)
-            else:
-                x_real = x
-            
-            # Get denoised prediction from network
-            denoised = net(x_real, sigma)
-            
-            # Convert back to complex if necessary
-            if torch.is_complex(x):
-                denoised_cplx = torch.complex(denoised[:, 0], denoised[:, 1]).unsqueeze(1)
-            else:
-                denoised_cplx = denoised
+            if denoisedpsnr > best_psnr:
+                best_psnr = denoisedpsnr
+                best_step  = i
                 
-            # Calculate score (gradient of log probability)
-            score = (x - denoised_cplx) / sigma
-            
-            # Apply forward model to get predicted measurements
-            Ax = inverseop.forward(denoised)
-            
-            # Calculate measurement residual
-            residual = measurement - Ax
-            
-            # Calculate sum of squared errors (for logging only)
-            residual_flat = residual.reshape(x.shape[0], -1)
-            sse_ind = torch.norm(residual_flat, dim=-1)**2
-            sse = torch.sum(sse_ind)
-            
-            # Calculate gradient of likelihood term
-            likelihood_score = torch.autograd.grad(outputs=sse, inputs=x)[0]
-            
-            # Apply fixed step size update (non-adaptive) for data consistency
-            x = x - zeta * likelihood_score
-            
-            if verbose and (j == inner_steps - 1 or j % 5 == 0):
-                print(f"Outer step: {i}, Inner step: {j}, Noise: {sigma:.3e}, SSE: {sse.item():.3e}")
-                print(f"zeta: {zeta}, ||likelihood_score||: {torch.norm(likelihood_score).item():.6f}")
-        
-        # Generate random noise for diffusion update
-        z = randn_like(x)
-        
-        # Apply diffusion update using SDE discretization 
-        # (matches patch-based approach rather than using Euler)
-        if i < num_steps - 1:
-            x = x + alpha/2 * score + torch.sqrt(alpha) * z
-        else:
-            x = x + alpha/2 * score
-        
-        # Calculate PSNR if ground truth is available
-        if clean is not None:
-            with torch.no_grad():
-                current = x.squeeze(1)
-                target = clean.squeeze(1)
-                mse = torch.mean(torch.abs(current - target)**2)
-                current_psnr = 10 * torch.log10(1.0 / mse)
-                psnr_values.append(current_psnr.item())
-                if verbose:
-                    print(f"PSNR: {current_psnr:.2f} dB")
-        
-        # Visualization at regular intervals
-        if i % 2 == 0 or i == num_steps - 1:
-            makeFigures(x_init.squeeze(1), x.squeeze(1).detach(), clean.squeeze(1), i)
-    
-    # Print PSNR progression
-    if len(psnr_values) > 0 and verbose:
-        print("PSNR progression:", psnr_values)
-    
-    # Restore model state
-    return x
+    # print(f"[DPS_SIMPLE] Best denoised PSNR: {best_psnr:.4f} at step {best_step}")
+    return x.detach(), noisypsnr, denoisedpsnr, best_psnr, best_step
+
+
 
 def dplot(img, name):
     """
@@ -648,10 +433,10 @@ def set_requires_grad(model, value):
 @click.option('--schedule',                help='Ablate noise schedule sigma(t)', metavar='vp|ve|linear',           type=click.Choice(['vp', 've', 'linear']))
 @click.option('--scaling',                 help='Ablate signal scaling s(t)', metavar='vp|none',                    type=click.Choice(['vp', 'none']))
 
-def main(network_pkl, image_size, outdir, image_dir, name, views, blursize, scale,channels, sigma, pad, psize,
+def main(network_pkl, image_size, outdir, image_dir, name, views, blursize, scale,channels, sigma, pad, psize, zeta, num_steps,
          device=torch.device('cuda'), **sampler_kwargs):
     # Load network.
-    print(f'Loading network from "{network_pkl}"...')
+    # print(f'Loading network from "{network_pkl}"...')
     with dnnlib.util.open_url(network_pkl, verbose=False) as f:
         net = pickle.load(f)['ema'].to(device)
     net.eval()  
@@ -662,7 +447,7 @@ def main(network_pkl, image_size, outdir, image_dir, name, views, blursize, scal
     
     # files = os.listdir(image_dir)
     # png_files = [file for file in files if file.endswith('.png')]
-    inverseop = InverseOperator(image_size, name, views=views, channels=channels, blursize=blursize, scale_factor=scale)
+    inverseop = InverseOperator(image_size)
 
     x_start = 0
     y_start = 0
@@ -676,14 +461,18 @@ def main(network_pkl, image_size, outdir, image_dir, name, views, blursize, scal
 
     # allclean = np.zeros((len(png_files), image_size, image_size, channels))
     # allrecon = np.zeros((len(png_files), image_size, image_size, channels))
-    print(f'Generating images to "{outdir}"...')
+    # print(f'Generating images to "{outdir}"...')
     totpsnr = 0
     totssim = 0
     psnrarr = []
     ssimarr = []
     
-    for i in tqdm.tqdm(range(4, num_files)):
-        print("\nValidation Sample " + str(i+1) + ":\n")
+    test_set = [265, 103, 114, 25]
+    #test_set = [44]
+    # for i in tqdm.tqdm(range(100, num_files)):
+    for o in range(len(test_set)):
+        i = test_set[o]
+        # print("\nValidation Sample " + str(i+1) + ":\n")
         data_file = filepath + f"sample_{i}.pt"
         cont = torch.load(data_file)
         
@@ -698,18 +487,22 @@ def main(network_pkl, image_size, outdir, image_dir, name, views, blursize, scal
         mri_inf_utils = MRI_utils(maps=s_maps, mask=mask)
         
         
-        print("gt_img ", gt_img.shape)
-        print("s_maps ", s_maps.shape)
-        print("fs_ksp ", fs_ksp.shape)
-        print("mask ", mask.shape)
+        # print("gt_img ", gt_img.shape)
+        # print("s_maps ", s_maps.shape)
+        # print("fs_ksp ", fs_ksp.shape)
+        # print("mask ", mask.shape)
         # print("adj_imag ", adj_img.shape) 
         
         latents = torch.randn([1, channels, image_size, image_size], device=device)
         sampler_kwargs = {key: value for key, value in sampler_kwargs.items() if value is not None}
-        print(f"pad: {pad}, psize: {psize}")
+        # print(f"pad: {pad}, psize: {psize}")
         
-        images = dps_whole_image_simple(net, ksp, gt_img, mri_inf_utils, device=device)
-        # images = dps_uncond_edm(net, ksp, gt_img, mri_inf_utils, device=device)
+        images, noisypsnr, denoisedpsnr, best_psnr, best_step = dps_whole_image_simple(net, ksp, gt_img, mri_inf_utils, zeta=zeta, num_steps=num_steps, device=device)
+        
+        base    = os.path.basename(network_pkl)        # e.g. "network-snapshot-000650.pkl"
+        no_ext  = os.path.splitext(base)[0] 
+        echo_ckpt = no_ext.split('-')[-1] 
+        print(f"METRICS,{echo_ckpt},{denoisedpsnr:.4f},{best_psnr:.4f},{best_step}")        # images = dps_uncond_edm(net, ksp, gt_img, mri_inf_utils, device=device)
         # images = dps_full(net, latents, latents_pos, mri_inf_utils, measurement=ksp, clean=gt_img, pad=pad, psize=64, **sampler_kwargs)
         # images = dps(net, latents, latents_pos, mri_inf_utils, clean=gt_img, measurement=ksp, pad=pad, psize=psize, **sampler_kwargs)
         # images = dps_improved(net, latents, latents_pos, mri_inf_utils, clean=gt_img, measurement=ksp, pad=pad, psize=psize, **sampler_kwargs)

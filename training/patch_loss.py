@@ -15,6 +15,7 @@ from torch_utils import persistence
 @persistence.persistent_class
 class Patch_EDMLoss:
     def __init__(self, P_mean=-1.2, P_std=1.2, sigma_data=0.5):
+        # print("We are using PATCH EDM")
         self.P_mean = P_mean
         self.P_std = P_std
         self.sigma_data = sigma_data
@@ -31,6 +32,7 @@ class Patch_EDMLoss:
             padded = images
 
         h, w = padded.size(2), padded.size(3)
+        # print(f"image height: {h}, width: {w}, size: {padded.shape}")
         th, tw = patch_size, patch_size
         if w == tw and h == th:
             i = torch.zeros((batch_size,), device=device).long()

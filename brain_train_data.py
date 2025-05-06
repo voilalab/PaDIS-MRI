@@ -89,6 +89,7 @@ import h5py
 import sigpy as sp
 import glob
 import random
+import argparse
 import matplotlib.pyplot as plt
 from tqdm import tqdm as tqdm_base
 def tqdm(*args, **kwargs):
@@ -101,9 +102,20 @@ from bart import bart
 import torch
 from multiprocessing import Pool
 
+
+parser = argparse.ArgumentParser(description="Process MRI volumes for training set.")
+
+parser.add_argument('--max_volumes', type=int, default=200, help='Maximum number of volumes to process')
+parser.add_argument('--num_slices', type=int, default=1, help='Number of slices per volume')
+parser.add_argument('--h5_folder', type=str, required=True, help='Path to input folder containing .h5 files')
+parser.add_argument('--output_folder', type=str, default="/data/datasets/fastmri/", help='Path to output folder to save results')
+parser.add_argument('--random_seed', type=int, default=42, help='Seed for consistent sampling')
+
+args = parser.parse_args()
+
 device           = sp.cpu_device
 n_proc           = 30 # number of cpu cores to use, when possible
-num_slices       = 1 # 5
+num_slices       = args.num_slices # 5
 center_slice     = 2
 ACS_size         = 24
 
@@ -119,7 +131,7 @@ else:
     raise ValueError(f"Unsupported db level: {db}")
     
 ### ROhan edits
-h5_folder = "/data/datasets/fastmri/multicoil_train"
+h5_folder = args.h5_folder
 ksp_files = [os.path.join(h5_folder, f) for f in os.listdir(h5_folder) if f.endswith(".h5")]
 if not ksp_files:
     raise FileNotFoundError(f"No .h5 files found in {h5_folder}")
@@ -130,10 +142,15 @@ print(f"Found {len(ksp_files)} .h5 files in {h5_folder}")
 
 ###
 
-MAX_VOLUMES = 200 # len(ksp_files)
-total_iterations = MAX_VOLUMES * num_slices
+max_volumes = args.max_volumes # len(ksp_files)
+total_iterations = max_volumes * num_slices
 
-indexes = [i for i in range(total_iterations)]
+# indexes = [i for i in range(total_iterations)]
+
+all_possible = list(range(len(ksp_files) * num_slices))
+rng = np.random.default_rng(seed=args.random_seed)
+indexes = rng.choice(all_possible, size=total_iterations, replace=False).tolist()
+
 
 x_est_gt = torch.zeros(total_iterations, 384, 384, dtype=torch.complex64)
 x_est = torch.zeros(total_iterations, 384, 384, dtype=torch.complex64)
@@ -141,7 +158,8 @@ u_images = torch.zeros(total_iterations, 384, 384, dtype=torch.complex64)
 norm_consts_99 = torch.zeros(total_iterations, dtype=torch.float32)
 noise_var_noisy = torch.zeros(total_iterations, dtype=torch.float32)
 
-path = "/data/datasets/fastmri/brain_train_d384_s200/" + db
+# path = "/data/datasets/fastmri/brain_train_d384_s200/"
+path = args.output_folder + f"brain_train_d384_s{max_volumes*num_slices}" + f"/{db}"
 if not os.path.exists(path + "/ksp/"):
     os.makedirs(path + "/ksp/")
 

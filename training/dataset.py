@@ -421,10 +421,10 @@ class ImageFolderDatasetX(Dataset):
         return dict(super().__getstate__(), _zipfile=None)
     
     def _load_raw_image(self, raw_idx):
-        pad_width = ((0,0), (self.pad, self.pad), (self.pad, self.pad))
+        # pad_width = ((0,0), (self.pad, self.pad), (self.pad, self.pad))
         image = self.all_data[raw_idx]  # noisy_pt[x_est_gt] size: 2, 384, 384
-        print(f"Loaded PADDED image size: {image.shape}")
-        plotter(torch.from_numpy(image), f"load_raw_image_{raw_idx}")
+        # print(f"Loaded PADDED image size: {image.shape}")
+        # plotter(torch.from_numpy(image), f"load_raw_image_{raw_idx}")
         return image #2 384 384
 
     # def _load_raw_image(self, raw_idx):

@@ -282,7 +282,7 @@ def training_loop(
     
     
     # mypath = '/data/datasets/fastmri/brain_train_384/32dB/noisy.pt'
-    mypath = '/data/datasets/fastmri/brain_train_d384_s200/32dB/noisy.pt'
+    mypath = '/data/datasets/fastmri/brain_train_d384_s500/32dB/noisy.pt'
     
     #this should contain a mat file with a variable called 'images' of size 256x256xH where H is the number of training images
     imsize = 384
