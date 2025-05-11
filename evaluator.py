@@ -10,6 +10,7 @@ import torch
 import dnnlib
 import tqdm
 import argparse
+import csv
 from skimage.metrics import peak_signal_noise_ratio as psnr, structural_similarity as ssim
 
 from inverse_operators import *
@@ -111,11 +112,11 @@ def dps_edm(
     measurement,      # [B,1,H,W], complex
     clean,            # [B,1,H,W], complex (for logging)
     inverseop,        # has .forward(real→k‑space) and .adjoint(k‑space→image)
-    num_steps=1000,
+    num_steps=1400,
     sigma_min=0.003,
     sigma_max=10.0,
     rho=7,
-    zeta=6.0,         # measurement‐step size
+    zeta=3.0,         # measurement‐step size
     device='cuda',
     randn_like=torch.randn_like,
     verbose=False,
@@ -217,22 +218,19 @@ class DPSHyperEvaluator:
         torch.manual_seed(seed)
         np.random.seed(seed)
 
-        all_indices = list(range(266))
-        self.val_indices = sorted(random.sample(all_indices, val_count))
+        all_indices = list(range(7))
+        # self.val_indices = sorted(random.sample(all_indices, val_count))
+    #     self.val_indices = [32, 34, 36, 40, 41, 44, 55, 62, 67, 74, 80, 85, 86, 96,
+    #    110, 111, 114, 120, 122, 136, 137, 143, 146, 152, 170,
+    #    174, 179, 187, 194, 196, 198, 202, 208, 214, 224, 231,
+    #    245, 255, 257, 265]
+        # print(len(self.val_indices))
+        self.val_indices = all_indices
         print(self.val_indices)
         self.val_dir = val_dir
         self.R_levels = list(range(2,11))
         
-        self.latents = torch.randn([1, 1, image_size, image_size], device=self.device)
-        x_start = 0
-        y_start = 0
-        resolution = image_size + 2*pad
-        x_pos = torch.arange(x_start, x_start+resolution).view(1, -1).repeat(resolution, 1)
-        y_pos = torch.arange(y_start, y_start+resolution).view(-1, 1).repeat(1, resolution)
-        x_pos = (x_pos / (resolution - 1) - 0.5) * 2.
-        y_pos = (y_pos / (resolution - 1) - 0.5) * 2.
-        self.latents_pos = torch.stack([x_pos, y_pos], dim=0).to(self.device)
-        self.latents_pos = self.latents_pos.unsqueeze(0).repeat(1, 1, 1, 1)
+        self._build_latents_and_pos()
 
     def _load_sample(self, idx: int, seed_ind: int=None):
         data = torch.load(os.path.join(self.val_dir, f"sample_{idx}.pt"))
@@ -254,6 +252,26 @@ class DPSHyperEvaluator:
         mri_inf_utils = MRI_utils(maps=s_maps, mask=mask)
         
         return ksp, gt, mri_inf_utils
+    
+    
+    def _build_latents_and_pos(self, pad_override=None):
+        """(Re)build the `self.latents` and `self.latents_pos` tensors
+           whenever `psize` or `pad` (or image_size) change."""
+           
+        pad = pad_override if pad_override is not None else self.pad
+        self.latents = torch.randn(
+            [1, 1, self.image_size, self.image_size],
+            device=self.device
+        )
+
+        # positional grid runs from -(1,1) to + (1,1) over the padded resolution:
+        resolution = self.image_size + 2*pad
+        x = torch.linspace(-1, 1, resolution, device=self.device)
+        y = torch.linspace(-1, 1, resolution, device=self.device)
+        x_pos = x.view(1, -1).repeat(resolution, 1)
+        y_pos = y.view(-1, 1).repeat(1, resolution)
+        pos = torch.stack([x_pos, y_pos], dim=0)  # [2, R, R]
+        self.latents_pos = pos.unsqueeze(0)       # [1,2,R,R]
 
     
     def dps_edm_wrapper(self, inverse_op, measurement, clean, zeta, num_steps, save_dir=None, tag=None):
@@ -301,6 +319,178 @@ class DPSHyperEvaluator:
             scores.append(recon_psnr)
         return np.mean(scores)
     
+
+    def sweep_patch_sizes(
+        self,
+        num_trials: int,
+        patch_sizes: list[int],
+        zeta: float,
+        num_steps: int,
+        save_dir: str,
+        algo: str,
+        gpus: list[int] = None,
+        tag: str = "",
+        report_every: int = 10,
+    ):
+        """
+        For each patch size in patch_sizes, run DPS on num_trials random samples,
+        save their figures, record per-sample metrics + overall mean±std in CSV.
+        """
+        os.makedirs(save_dir, exist_ok=True)
+        # pick random subset once
+        subset = random.sample(self.val_indices, num_trials)
+
+        # prepare CSV
+        csv_path = os.path.join(save_dir, "patch_sweep_metrics.csv")
+        with open(csv_path, "w", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=[
+                "psize", "idx", "psnr", "ssim", "nrmse"
+            ])
+            writer.writeheader()
+
+            summary = {}
+            for psize in patch_sizes:
+                # reset per-psize list
+                summary[psize] = {"psnr":[], "ssim":[], "nrmse":[]}
+                run_dir = os.path.join(save_dir, f"psize_{psize}/")
+                os.makedirs(run_dir, exist_ok=True)
+
+                # update self.psize & pad for this run
+                self.psize = psize
+                self._build_latents_and_pos(pad_override=psize)
+
+                for i, idx in enumerate(subset, start=1):
+                    meas, gt, invop = self._load_sample(idx)
+                    args = dict(
+                        inverse_op=invop,
+                        measurement=meas.cuda(),
+                        clean=gt.cuda(),
+                        zeta=zeta,
+                        pad=psize,
+                        psize=psize,
+                        num_steps=num_steps,
+                        save_dir=run_dir,
+                        tag=f"{tag}_psize{psize}_{idx}"
+                    )
+                    if algo.lower() == "padis":
+                        recon, _, psnr_val, _, ssim_val, _, nrmse_val = self.dps2_wrapper(**args)
+                    else:
+                        args.pop("pad"); args.pop("psize")
+                        recon, _, psnr_val, _, ssim_val, _, nrmse_val = self.dps_edm_wrapper(**args)
+
+                    # record
+                    writer.writerow({
+                        "psize": psize,
+                        "idx": idx,
+                        "psnr": psnr_val,
+                        "ssim": ssim_val,
+                        "nrmse": nrmse_val,
+                    })
+                    summary[psize]["psnr"].append(psnr_val)
+                    summary[psize]["ssim"].append(ssim_val)
+                    summary[psize]["nrmse"].append(nrmse_val)
+
+                    if i % report_every == 0:
+                        m = sum(summary[psize]["psnr"])/len(summary[psize]["psnr"])
+                        print(f"[psize={psize}] done {i}/{num_trials} — PSNR mean so far: {m:.2f}")
+
+            # append summary rows
+            writer.writerow({})
+            writer.writerow({"psize": "MEAN±STD"})
+            for psize, vals in summary.items():
+                import numpy as np
+                writer.writerow({
+                    "psize": psize,
+                    "psnr":  f"{np.mean(vals['psnr']):.2f}±{np.std(vals['psnr']):.2f}",
+                    "ssim":  f"{np.mean(vals['ssim']):.4f}±{np.std(vals['ssim']):.4f}",
+                    "nrmse": f"{np.mean(vals['nrmse']):.4f}±{np.std(vals['nrmse']):.4f}",
+                })
+
+        print(f"Patch‐sweep complete; metrics in {csv_path}")
+
+
+    def sweep_masks(
+        self,
+        num_trials: int,
+        mask_list: list[int],
+        zeta: float,
+        num_steps: int,
+        save_dir: str,
+        algo: str,
+        gpus: list[int] = None,
+        tag: str = "",
+        report_every: int = 10,
+    ):
+        """
+        For each mask in mask_list, run DPS on num_trials random samples,
+        save figures, record per-sample metrics + overall mean±std in CSV.
+        """
+        os.makedirs(save_dir, exist_ok=True)
+        subset = random.sample(self.val_indices, num_trials)
+
+        csv_path = os.path.join(save_dir, "mask_sweep_metrics.csv")
+        with open(csv_path, "w", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=[
+                "mask", "idx", "psnr", "ssim", "nrmse"
+            ])
+            writer.writeheader()
+
+            summary = {}
+            for mask in mask_list:
+                summary[mask] = {"psnr":[], "ssim":[], "nrmse":[]}
+                run_dir = os.path.join(save_dir, f"mask_{mask}")
+                os.makedirs(run_dir, exist_ok=True)
+
+                # update self.mask_select
+                self.mask_select = mask
+
+                for i, idx in enumerate(subset, start=1):
+                    meas, gt, invop = self._load_sample(idx, seed_ind=mask)
+                    args = dict(
+                        inverse_op=invop,
+                        measurement=meas.cuda(),
+                        clean=gt.cuda(),
+                        zeta=zeta,
+                        pad=self.pad,
+                        psize=self.psize,
+                        num_steps=num_steps,
+                        save_dir=run_dir,
+                        tag=f"{tag}_mask{mask}_{idx}"
+                    )
+                    if algo.lower() == "padis":
+                        recon, _, psnr_val, _, ssim_val, _, nrmse_val = self.dps2_wrapper(**args)
+                    else:
+                        args.pop("pad"); args.pop("psize")
+                        recon, _, psnr_val, _, ssim_val, _, nrmse_val = self.dps_edm_wrapper(**args)
+
+                    writer.writerow({
+                        "mask": mask,
+                        "idx": idx,
+                        "psnr": psnr_val,
+                        "ssim": ssim_val,
+                        "nrmse": nrmse_val,
+                    })
+                    summary[mask]["psnr"].append(psnr_val)
+                    summary[mask]["ssim"].append(ssim_val)
+                    summary[mask]["nrmse"].append(nrmse_val)
+
+                    if i % report_every == 0:
+                        m = sum(summary[mask]["psnr"])/len(summary[mask]["psnr"])
+                        print(f"[mask={mask}] done {i}/{num_trials} — PSNR mean so far: {m:.2f}")
+
+            writer.writerow({})
+            writer.writerow({"mask": "MEAN±STD"})
+            for mask, vals in summary.items():
+                import numpy as np
+                writer.writerow({
+                    "mask": mask,
+                    "psnr":  f"{np.mean(vals['psnr']):.2f}±{np.std(vals['psnr']):.2f}",
+                    "ssim":  f"{np.mean(vals['ssim']):.4f}±{np.std(vals['ssim']):.4f}",
+                    "nrmse": f"{np.mean(vals['nrmse']):.4f}±{np.std(vals['nrmse']):.4f}",
+                })
+
+        print(f"Mask‐sweep complete; metrics in {csv_path}")
+
     
     def hyperparam_search(
         self,
@@ -559,37 +749,49 @@ def main():
     best_steps = args.steps
     print(f"Chosen ζ={best_zeta:.2f}, steps={best_steps}")
     
-    # opt.evaluate_uncertainty(
-    #     mask_list=[0,1,2,3,4,5,6,7,8,9],  # whatever masks you want
+    # opt.sweep_patch_sizes(
+    #     num_trials=args.val_count,
+    #     patch_sizes=[96],
     #     zeta=args.zeta,
     #     num_steps=args.steps,
-    #     pad=args.pad,
-    #     psize=args.psize,
+    #     save_dir=os.path.join(args.save_dir, "patch_sweep"),
     #     algo=args.algo,
-    #     save_dir=os.path.join(args.save_dir, "uncertainty_run"),
     #     gpus=args.gpus,
-    #     report_every=args.report_every
+    #     tag="patch_sweep",
+    #     report_every=args.report_every,
     # )
+    
+    opt.evaluate_uncertainty(
+        mask_list=[0,1,2,3,4,5,6,7,8,9],  # whatever masks you want
+        zeta=args.zeta,
+        num_steps=args.steps,
+        pad=args.pad,
+        psize=args.psize,
+        algo=args.algo,
+        save_dir=os.path.join(args.save_dir, "uncertainty_run"),
+        gpus=args.gpus,
+        report_every=args.report_every
+    )
     
     # best_zeta = opt.hyperparam_search()
     
-    metrics = opt.evaluate(best_zeta, 
-                           best_steps, 
-                           args.pad, args.psize, 
-                           save_dir=args.save_dir, 
-                           tag="patch",
-                           gpus=args.gpus,
-                           algo=args.algo,
-                           report_every=args.report_every,
-                        )
+    # metrics = opt.evaluate(best_zeta, 
+    #                        best_steps, 
+    #                        args.pad, args.psize, 
+    #                        save_dir=args.save_dir, 
+    #                        tag="patch",
+    #                        gpus=args.gpus,
+    #                        algo=args.algo,
+    #                        report_every=args.report_every,
+    #                     )
     
-    psnr_mean, psnr_std   = metrics['psnr_mean'],   metrics['psnr_std']
-    ssim_mean, ssim_std   = metrics['ssim_mean'],   metrics['ssim_std']
-    nrmse_mean, nrmse_std = metrics['nrmse_mean'], metrics['nrmse_std']
+    # psnr_mean, psnr_std   = metrics['psnr_mean'],   metrics['psnr_std']
+    # ssim_mean, ssim_std   = metrics['ssim_mean'],   metrics['ssim_std']
+    # nrmse_mean, nrmse_std = metrics['nrmse_mean'], metrics['nrmse_std']
     
-    print(f"PSNR:  {psnr_mean:.2f} ± {psnr_std:.2f}")
-    print(f"SSIM:  {ssim_mean:.4f} ± {ssim_std:.4f}")
-    print(f"NRMSE: {nrmse_mean:.4f} ± {nrmse_std:.4f}")
+    # print(f"PSNR:  {psnr_mean:.2f} ± {psnr_std:.2f}")
+    # print(f"SSIM:  {ssim_mean:.4f} ± {ssim_std:.4f}")
+    # print(f"NRMSE: {nrmse_mean:.4f} ± {nrmse_std:.4f}")
     
 
 if __name__ == "__main__":
