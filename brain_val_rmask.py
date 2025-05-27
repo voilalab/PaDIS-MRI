@@ -72,11 +72,28 @@ elif snr == "12dB": noise_amp = np.sqrt(100)
 
 # Gather k-space files
 ksp_files_train = sorted(glob.glob("/data/datasets/fastmri/multicoil_val/*.h5"))
-ksp_files = [f for f in ksp_files_train if 'AXT2' in f]
+#ksp_files = [f for f in ksp_files_train if 'AXT2' in f]
+ksp_files = []
+
+for files in ksp_files_train:
+    if 'AXT1' in files or 'FLAIR' in files:
+        ksp_files.append(files)
+        
 print(f"Len ksp files: {len(ksp_files)}")
+
+total_iterations = len(ksp_files)
+indexes = [i for i in range(total_iterations)]
 
 # Main loop over all samples
 for i in tqdm(range(len(ksp_files))):
+    idx = indexes[i]
+    fname = os.path.basename(ksp_files[idx])
+    if 'AXT1POST' in fname: tag = 't1post'
+    elif 'AXT1PRE'  in fname: tag = 't1pre'
+    elif 'AXT1'     in fname: tag = 't1'
+    elif 'FLAIR'    in fname: tag = 'flair'
+    else:                   tag = 'other'
+    
     # 1) Load k-space
     with h5py.File(ksp_files[i], 'r') as contents:
         ksp = np.asarray(contents['kspace'][center_slice])
@@ -159,7 +176,7 @@ for i in tqdm(range(len(ksp_files))):
         print(f"Mask R={R}: {density:.2f}")
 
     # ——— Save sample_i.pt and noise_var_i.pt
-    out_dir = f"/data/rohan/brain_val_rmask/{snr}/"
+    out_dir = f"/data/rohan/brain_val_t1_rmask/{snr}/"
     os.makedirs(out_dir, exist_ok=True)
     torch.save({
         'gt':             torch.tensor(gt_img_white_cropped, dtype=torch.complex64),
@@ -168,7 +185,7 @@ for i in tqdm(range(len(ksp_files))):
         'masks':          torch.tensor(masks_arr,           dtype=torch.float32),
         'mask_seeds':     mask_seeds,
         'norm_consts_99': norm_const_99_white,
-    }, os.path.join(out_dir, f'sample_{i}.pt'))
+    }, os.path.join(out_dir, f'sample_{tag}_{i}.pt'))
 
     torch.save({'noise_var_noisy': var},
-               os.path.join(out_dir, f'noise_var_{i}.pt'))
+               os.path.join(out_dir, f'noise_var_{tag}_{i}.pt'))

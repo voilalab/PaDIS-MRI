@@ -238,7 +238,7 @@ for i in tqdm(range(total_iterations)):
     print("Mask R=10: " + str((384*384)/np.sum(mask_10)))
     print('\nStep ' + str(i) + ' Done')
 
-    path = '/data/datasets/fastmri/knee_val/' + str(snr) + "/"
+    path = '/data/datasets/fastmri/knee_val_test/' + str(snr) + "/"
     if not os.path.exists(path):
         os.makedirs(path)
 

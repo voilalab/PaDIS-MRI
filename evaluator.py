@@ -9,18 +9,23 @@ import numpy as np
 import torch
 import dnnlib
 import tqdm
+import time
 import argparse
+from pathlib import Path
+from PIL import Image
 import csv
 from skimage.metrics import peak_signal_noise_ratio as psnr, structural_similarity as ssim
 
 from inverse_operators import *
 from denoise_padding import denoisedFromPatches, getIndices
 from inverse_nodist_mri_DIFF_SEED import fftmod, makeFigures
+import json
 
 random.seed(123)
 torch.manual_seed(123)
 np.random.seed(123)
 
+torch.set_printoptions(profile="full")
 
 def dps2(net, latents, latents_pos, inverseop, measurement=None, randn_like=torch.randn_like, num_steps=100,
         clean=None, sigma_min=0.003, sigma_max=10.0, rho=7, zeta=3.0, pad=64, psize=64,
@@ -45,6 +50,7 @@ def dps2(net, latents, latents_pos, inverseop, measurement=None, randn_like=torc
             (sigma_min ** (1/rho) - sigma_max ** (1/rho))) ** rho
     t_steps = torch.cat([net.round_sigma(t_steps), torch.zeros_like(t_steps[:1])])
 
+    # print(t_steps)
     x = torch.nn.functional.pad(x_init, (pad, pad, pad, pad), "constant", 0) #complex
 
     for i, (t_cur, t_next) in tqdm.tqdm(enumerate(zip(t_steps[:-1], t_steps[1:])), total=len(t_steps)-1):
@@ -52,7 +58,7 @@ def dps2(net, latents, latents_pos, inverseop, measurement=None, randn_like=torc
         alpha = 0.5 * t_cur ** 2
 
         for j in range(10):
-            if verbose: print(10*i + j)
+            if verbose: print(10*i +  j)
             indices = getIndices(spaced, patches, pad, psize)
 
             x = x.detach().requires_grad_(True)
@@ -107,12 +113,85 @@ def dps2(net, latents, latents_pos, inverseop, measurement=None, randn_like=torc
     return x[:, :, pad:pad+w, pad:pad+w].detach().squeeze(1), noisypsnr, denoisedpsnr, noisyssim, denoisedssim, noisynrmse, denoisednrmse
 
 
+@torch.no_grad()
+def dps_uncond(
+    net,
+    batch_size=1,
+    resolution=384,
+    psize=96,
+    pad=96,
+    num_steps=50,
+    sigma_min=0.003,
+    sigma_max=10.0,
+    rho=7,
+    device='cuda',
+    randn_like=torch.randn_like,
+):
+    net.eval()
+
+    #--- init ---
+    shape = (batch_size, 1, resolution, resolution)
+    x = sigma_max * randn_like(torch.zeros(shape, dtype=torch.complex64, device=device))
+    if pad>0:
+        x = F.pad(x, (pad, pad, pad, pad), 'constant', 0)
+
+    #--- schedule ---
+    idx = torch.arange(num_steps, dtype=torch.float64, device=device)
+    t_steps = (sigma_max**(1/rho) +
+               idx/(num_steps-1)*(sigma_min**(1/rho)-sigma_max**(1/rho))
+              )**rho
+    t_steps = torch.cat([net.round_sigma(t_steps), torch.zeros(1, dtype=torch.float64, device=device)])
+
+    #--- positional grid (if your model needs it) ---
+    R = resolution + 2*pad
+    x_lin = torch.linspace(-1,1,R,device=device)
+    y_lin = torch.linspace(-1,1,R,device=device)
+    x_pos = x_lin.view(1,-1).repeat(R,1)
+    y_pos = y_lin.view(-1,1).repeat(1,R)
+    latents_pos = torch.stack([x_pos,y_pos],dim=0).unsqueeze(0)  # [1,2,R,R]
+
+    patches = (resolution//psize)+1
+    spaced = np.linspace(0,(patches-1)*psize,patches,dtype=int)
+
+    #--- VE-DPS loop (no measurement term) ---
+    for i,(t_cur,t_next) in enumerate(zip(t_steps[:-1],t_steps[1:])):
+        print(i)
+        alpha = 0.5 * t_cur**2
+        for _ in range(4):     # same inner loops as dps2
+            x = x.detach().requires_grad_(True)
+
+            # 1) VE noise injection
+            eps = randn_like(x)
+            x_noisy = x + t_cur * eps
+
+            # 2) denoise patches
+            xr = torch.view_as_real(x_noisy.squeeze(1)).permute(0,3,1,2)
+            D_real = denoisedFromPatches(net, xr, t_cur, latents_pos, None,
+                                         getIndices(spaced,patches,pad,psize),
+                                         t_goal=0, wrong=False)
+            D_cplx = torch.complex(D_real[:,0], D_real[:,1]).unsqueeze(1)
+
+            # 3) score
+            score = (D_cplx - x) / (t_cur**2)
+
+            # 4) diffusion update
+            if i < num_steps-1:
+                x = x + (alpha/2)*score + torch.sqrt(alpha)*randn_like(x)
+            else:
+                x = x + (alpha/2)*score
+
+    if pad>0:
+        x = x[:,:,pad:-pad,pad:-pad]
+    return x.detach()
+
+
+
 def dps_edm(
     net,
     measurement,      # [B,1,H,W], complex
     clean,            # [B,1,H,W], complex (for logging)
     inverseop,        # has .forward(real→k‑space) and .adjoint(k‑space→image)
-    num_steps=1400,
+    num_steps=1040,
     sigma_min=0.003,
     sigma_max=10.0,
     rho=7,
@@ -127,6 +206,19 @@ def dps_edm(
     print(num_steps)
     x_init = inverseop.adjoint(measurement).to(device)        # complex [B,1,H,W]
     x = x_init.clone()
+    
+    inner_loops = 10
+    num_patch_steps = num_steps // inner_loops
+    
+    # idx_patch = torch.arange(num_patch_steps, dtype=torch.float64, device=device)
+    # sig_patch = (sigma_max**(1/rho) +
+    #             idx_patch/(num_patch_steps-1)*(sigma_min**(1/rho)-sigma_max**(1/rho))
+    #             )**rho 
+    
+    # sig_rep = sig_patch.repeat_interleave(inner_loops)
+    # sig_rep = net.round_sigma(sig_rep)
+    # t_steps   = torch.cat([sig_rep, torch.zeros(1, dtype=torch.float64, device=device)])  # [1041]
+    # print(t_steps)
     idx   = torch.arange(num_steps, dtype=torch.float64, device=device)
     t_steps  = (sigma_max**(1/rho) +
              idx/(num_steps-1)*(sigma_min**(1/rho)-sigma_max**(1/rho))
@@ -186,6 +278,57 @@ def dps_edm(
     
     return x.detach(), noisypsnr, denoisedpsnr, noisyssim, denoisedssim, noisynrmse, denoisednrmse
 
+
+@torch.no_grad()
+def dps_uncond_edm(
+    net,
+    batch_size=1,
+    resolution=384,
+    num_steps=96,
+    sigma_min=0.003,
+    sigma_max=10.0,
+    rho=7,
+    device='cuda',
+    randn_like=torch.randn_like,
+):
+    """
+    Unconditional generation using a plain EDM model trained on full images (no patching).
+    """
+
+    # 1) initialize noise
+    shape = (batch_size, net.img_channels, resolution, resolution)
+    x = sigma_max * randn_like(torch.empty(shape, device=device))
+
+    # 2) build noise schedule
+    step_indices = torch.arange(num_steps, dtype=torch.float64, device=device)
+    t_steps = (
+        sigma_max ** (1/rho)
+        + (step_indices / (num_steps - 1)) * (sigma_min ** (1/rho) - sigma_max ** (1/rho))
+    ) ** rho
+    # append final zero
+    t_steps = torch.cat([t_steps, torch.zeros_like(t_steps[:1])])
+
+    # 3) Euler–Maruyama loop
+    for t_cur, t_next in zip(t_steps[:-1], t_steps[1:]):
+        sigma = t_cur.float()
+        dt = (t_next - t_cur).float()
+
+        # score estimate via denoising network
+        denoised = net(x, sigma)       # [B,C,H,W]
+        score    = (x - denoised) / sigma  # [B,C,H,W]
+
+        # Euler update
+        x = x + score * dt
+
+    x = x.squeeze(0)
+    real = x[0]
+    imag = x[1]
+    complex = torch.complex(real, imag)
+    return complex
+
+
+
+
 class DPSHyperEvaluator:
     def __init__(
         self,
@@ -218,14 +361,11 @@ class DPSHyperEvaluator:
         torch.manual_seed(seed)
         np.random.seed(seed)
 
-        all_indices = list(range(7))
-        # self.val_indices = sorted(random.sample(all_indices, val_count))
-    #     self.val_indices = [32, 34, 36, 40, 41, 44, 55, 62, 67, 74, 80, 85, 86, 96,
-    #    110, 111, 114, 120, 122, 136, 137, 143, 146, 152, 170,
-    #    174, 179, 187, 194, 196, 198, 202, 208, 214, 224, 231,
-    #    245, 255, 257, 265]
+        all_indices = list(range(266))
+        self.val_indices = sorted(random.sample(all_indices, val_count))
+        #self.val_indices = [208]
         # print(len(self.val_indices))
-        self.val_indices = all_indices
+        # self.val_indices = all_indices
         print(self.val_indices)
         self.val_dir = val_dir
         self.R_levels = list(range(2,11))
@@ -239,7 +379,7 @@ class DPSHyperEvaluator:
         s_maps = fftmod(data['s_map'])[None,...].cuda()
         fs_ksp = fftmod(data['ksp'])[None,...].cuda()
         mask_str = f"mask_{self.mask_select}"
-        
+        print(f"mask_select: {self.mask_select}")
         if seed_ind is not None:
             masks_tensor = data['masks']
             r_idx = self.R_levels.index(self.mask_select)
@@ -275,18 +415,38 @@ class DPSHyperEvaluator:
 
     
     def dps_edm_wrapper(self, inverse_op, measurement, clean, zeta, num_steps, save_dir=None, tag=None):
-        recon, a, b, c, d, e, f = dps_edm(
-                                    net=self.model,
-                                    measurement=measurement,
-                                    clean=clean,
-                                    inverseop=inverse_op,
-                                    num_steps=10*num_steps,
-                                    zeta=zeta,
-                                    save_dir=save_dir,
-                                    tag=tag
-                                    )
+        if measurement is None:
+            recon = dps_uncond_edm(
+                net=self.model,
+                batch_size=1,
+                resolution=self.image_size,
+                num_steps=num_steps,
+                sigma_min=0.003,
+                sigma_max=10.0,
+                rho=7,
+                device=self.device,
+                randn_like=torch.randn_like,
+            )
+            
+            # print(f"recon shape: {recon.shape}")
+            recon_cpu = recon.cpu()
+            mag = torch.abs(recon_cpu.squeeze(0).squeeze(0)).numpy()
+            # print(f"recon shape: {mag.shape}")
+            mag_clip = np.clip(mag, 0, 1)
+            return mag_clip, 0, 0, 0, 0, 0, 0
+        else:
+            recon, a, b, c, d, e, f = dps_edm(
+                                        net=self.model,
+                                        measurement=measurement,
+                                        clean=clean,
+                                        inverseop=inverse_op,
+                                        num_steps=10*num_steps,
+                                        zeta=zeta,
+                                        save_dir=save_dir,
+                                        tag=tag
+                                        )
 
-        return recon, a, b, c, d, e, f
+            return recon, a, b, c, d, e, f
     
 
     def dps2_wrapper(self, inverse_op, measurement, clean, zeta, pad, psize, num_steps, save_dir=None, tag=None):
@@ -295,21 +455,45 @@ class DPSHyperEvaluator:
         """
         # assume `raw_dps2` is imported from your module with signature:
         #   raw_dps2(model, latents_pos, inverseop, measurement, zeta, num_steps)
-        recon, a, b, c, d, e, f = dps2(
-                                    net=self.model,
-                                    latents=self.latents,
-                                    latents_pos=self.latents_pos,
-                                    inverseop=inverse_op,
-                                    measurement=measurement,
-                                    clean=clean,
-                                    pad=pad,
-                                    psize=psize,
-                                    zeta=zeta,
-                                    num_steps=num_steps,
-                                    save_dir=save_dir,
-                                    tag=tag
-                                )
-        return recon, a, b, c, d, e, f
+        
+        if measurement is None:
+            recon = dps_uncond(
+                net=self.model,
+                batch_size=1,
+                resolution=self.image_size,
+                psize=psize,
+                pad=pad,
+                num_steps=num_steps,
+                sigma_min=0.003,
+                sigma_max=10.0,
+                rho=7,
+                device=self.device,
+                randn_like=torch.randn_like,
+            )
+            
+            # print(f"recon shape: {recon.shape}")
+            recon_cpu = recon.cpu()
+            mag = torch.abs(recon_cpu.squeeze(0).squeeze(0)).numpy()
+            # print(f"recon shape: {mag.shape}")
+            mag_clip = np.clip(mag, 0, 1)
+            return mag_clip, 0, 0, 0, 0, 0, 0
+        
+        else:    
+            recon, a, b, c, d, e, f = dps2(
+                                        net=self.model,
+                                        latents=self.latents,
+                                        latents_pos=self.latents_pos,
+                                        inverseop=inverse_op,
+                                        measurement=measurement,
+                                        clean=clean,
+                                        pad=pad,
+                                        psize=psize,
+                                        zeta=zeta,
+                                        num_steps=num_steps,
+                                        save_dir=save_dir,
+                                        tag=tag
+                                    )
+            return recon, a, b, c, d, e, f
     
     def _evaluate_zeta(self, zeta, num_steps, subset):
         scores = []
@@ -644,7 +828,7 @@ class DPSHyperEvaluator:
             gpus = [torch.cuda.current_device()]
         
         splits = [self.val_indices[i::len(gpus)] for i in range(len(gpus))]
-        results = {gpu: {'psnr':[], 'ssim':[], 'nrmse':[]} for gpu in gpus}
+        results = {gpu: {'idx':[], 'psnr':[], 'ssim':[], 'nrmse':[]} for gpu in gpus}
                 
         def worker(subset, gpu_id):
             torch.cuda.set_device(gpu_id)
@@ -673,6 +857,7 @@ class DPSHyperEvaluator:
                 np.save(os.path.join(recons_dir, f"recon_{tag}_{idx}.npy"),
                         recon.cpu().numpy())
 
+                local['idx'].append(int(idx))
                 local['psnr'].append(recon_psnr)
                 local['ssim'].append(recon_ssim)
                 local['nrmse'].append(recon_nrmse)
@@ -691,16 +876,111 @@ class DPSHyperEvaluator:
         for t in threads:
             t.join()
         
+        all_idx  = sum((results[g]['idx']   for g in gpus), [])
         all_psnr = sum((results[g]['psnr'] for g in gpus), [])
         all_ssim = sum((results[g]['ssim'] for g in gpus), [])
         all_nrm  = sum((results[g]['nrmse'] for g in gpus), [])
+        
+        per_image = {
+            idx: {'psnr': psnr, 'ssim': ssim, 'nrmse': nrm}
+            for idx, psnr, ssim, nrm in zip(all_idx, all_psnr, all_ssim, all_nrm)
+        }
 
-        return {
+        summary = {
             'psnr_mean': np.mean(all_psnr),  'psnr_std': np.std(all_psnr),
             'ssim_mean': np.mean(all_ssim),  'ssim_std': np.std(all_ssim),
             'nrmse_mean': np.mean(all_nrm),   'nrmse_std': np.std(all_nrm),
         }  
         
+        metrics = {
+            'per_image': per_image,
+            'summary': summary
+        }
+        
+        with open(os.path.join(save_dir, 'metrics.json'), 'w') as f:
+            json.dump(metrics, f, indent=2)
+        
+        return metrics
+
+    def load_model(self, model_path: str, device: str = 'cuda'):
+        """Load the EMA network from a .pkl snapshot."""
+        with dnnlib.util.open_url(model_path, verbose=False) as f:
+            model = pickle.load(f)['ema']
+        return model.to(device).eval()
+    
+    def generate_unconditional_samples(
+        self,
+        model_paths: list[str],
+        output_root: str,
+        num_samples_per_model: int = 5,
+        algo: str = "padis",
+        device: str = 'cuda',
+    ):
+        """
+        For each path in model_paths:
+        - load the EMA model
+        - create a subfolder under output_root using the model's filename
+        - generate num_samples_per_model unconditional images (with distinct seeds)
+        - save each as sample_XX_seedYYYY.png
+        """
+        os.makedirs(output_root, exist_ok=True)
+        base_seed = int(time.time())  # changing each run
+
+        for m_idx, model_path in enumerate(model_paths):
+            model_name = Path(model_path).parent.name
+            out_dir = os.path.join(output_root, model_name)
+            os.makedirs(out_dir, exist_ok=True)
+
+            print(f"[{m_idx+1}/{len(model_paths)}] Loading model {model_name}...")
+            model = self.load_model(model_path, device)
+            self.model = model
+            self.latents = self._build_latents_and_pos()
+
+            for i in range(num_samples_per_model):
+                seed = base_seed + m_idx * num_samples_per_model + i
+                random.seed(seed)
+                np.random.seed(seed)
+                torch.manual_seed(seed)
+
+                # -- sample and save --
+                if algo == "padis":
+                    recon, *_ = self.dps2_wrapper(
+                        inverse_op=None,
+                        measurement=None,
+                        clean=None,
+                        zeta=0.0,  # not used
+                        pad=self.pad,
+                        psize=self.psize,
+                        num_steps=65,
+                        save_dir=out_dir,
+                        tag=f"uncond_{i:02d}"
+                    )
+                else:
+                    recon, *_ = self.dps_edm_wrapper(
+                        inverse_op=None,
+                        measurement=None,
+                        clean=None,
+                        zeta=0.0,  # not used
+                        num_steps=130,
+                        save_dir=out_dir,
+                        tag=f"uncond_{i:02d}"
+                    )
+                    
+                np.save(os.path.join(out_dir, f"sample_{i:02d}_seed{seed}.npy"), recon)
+                
+                plt.figure(figsize=(4,4), dpi=100)
+                plt.imshow(recon, cmap='gray')
+                plt.axis('off')
+                plt.tight_layout(pad=0)
+
+                save_path = os.path.join(out_dir, f"sample_{i:02d}_seed{seed}.png")
+                plt.savefig(save_path, bbox_inches='tight', pad_inches=0)
+                plt.close()
+            
+            print(f"  ✔ Saved {num_samples_per_model} samples → {out_dir}")
+    
+    
+
 
 def parse_args():
     parser = argparse.ArgumentParser(description="DPS Hyperparameter Evaluation")
@@ -761,17 +1041,17 @@ def main():
     #     report_every=args.report_every,
     # )
     
-    opt.evaluate_uncertainty(
-        mask_list=[0,1,2,3,4,5,6,7,8,9],  # whatever masks you want
-        zeta=args.zeta,
-        num_steps=args.steps,
-        pad=args.pad,
-        psize=args.psize,
-        algo=args.algo,
-        save_dir=os.path.join(args.save_dir, "uncertainty_run"),
-        gpus=args.gpus,
-        report_every=args.report_every
-    )
+    # opt.evaluate_uncertainty(
+    #     mask_list=[0,1,2,3,4,5,6,7,8,9],  # whatever masks you want
+    #     zeta=args.zeta,
+    #     num_steps=args.steps,
+    #     pad=args.pad,
+    #     psize=args.psize,
+    #     algo=args.algo,
+    #     save_dir=os.path.join(args.save_dir, "uncertainty_run"),
+    #     gpus=args.gpus,
+    #     report_every=args.report_every
+    # )
     
     # best_zeta = opt.hyperparam_search()
     
@@ -785,15 +1065,45 @@ def main():
     #                        report_every=args.report_every,
     #                     )
     
-    # psnr_mean, psnr_std   = metrics['psnr_mean'],   metrics['psnr_std']
-    # ssim_mean, ssim_std   = metrics['ssim_mean'],   metrics['ssim_std']
-    # nrmse_mean, nrmse_std = metrics['nrmse_mean'], metrics['nrmse_std']
+    # psnr_mean, psnr_std   = metrics['summary']['psnr_mean'],   metrics['summary']['psnr_std']
+    # ssim_mean, ssim_std   = metrics['summary']['ssim_mean'],   metrics['summary']['ssim_std']
+    # nrmse_mean, nrmse_std = metrics['summary']['nrmse_mean'], metrics['summary']['nrmse_std']
     
     # print(f"PSNR:  {psnr_mean:.2f} ± {psnr_std:.2f}")
     # print(f"SSIM:  {ssim_mean:.4f} ± {ssim_std:.4f}")
     # print(f"NRMSE: {nrmse_mean:.4f} ± {nrmse_std:.4f}")
     
+    # opt.generate_unconditional_samples(
+    #     model_paths=[
+    #         # "/home/rohan/PaDIS/training-runs/00082-aapm_3-uncond-ddpmpp-pedm-gpus1-batch4-fp32/network-snapshot-001451.pkl", 
+    #         # "/home/rohan/PaDIS/training-runs/00081-aapm_3-uncond-ddpmpp-pedm-gpus1-batch4-fp32/network-snapshot-001461.pkl",
+    #         "/home/rohan/PaDIS/training-runs/00087-aapm_3-uncond-ddpmpp-pedm-gpus1-batch4-fp32/network-snapshot-001451.pkl",
+    #         "/home/rohan/PaDIS/training-runs/00059-aapm_3-uncond-ddpmpp-pedm-gpus2-batch4-fp32/network-snapshot-001461.pkl",
+    #         "/home/rohan/checkpoints/padis25_network-snapshot-001451.pkl"],
+    #     output_root=args.save_dir,
+    #     num_samples_per_model=3,
+    #     algo=args.algo,
+    #     device='cuda'
+    # )
+    
+    opt.generate_unconditional_samples(
+        model_paths=[
+            # "/home/rohan/PaDIS/training-runs/00082-aapm_3-uncond-ddpmpp-pedm-gpus1-batch4-fp32/network-snapshot-001451.pkl", 
+            # "/home/rohan/PaDIS/training-runs/00081-aapm_3-uncond-ddpmpp-pedm-gpus1-batch4-fp32/network-snapshot-001461.pkl",
+            "/home/rohan/EDM-FastMRI/models/edm/brain/32dB/00007--uncond-ddpmpp-edm-gpus1-batch4-fp32-container_test/network-snapshot-000650.pkl",
+            "/home/rohan/EDM-FastMRI/models/edm/brain/32dB/00010--uncond-ddpmpp-edm-gpus1-batch8-fp32-container_test/network-snapshot-000650.pkl",
+            "/home/rohan/EDM-FastMRI/models/edm/brain/32dB/00011--uncond-ddpmpp-edm-gpus1-batch8-fp32-container_test/network-snapshot-000650.pkl",
+            "/home/rohan/EDM-FastMRI/models/edm/brain/32dB/00012--uncond-ddpmpp-edm-gpus1-batch8-fp32-container_test/network-snapshot-000650.pkl",
+            "/home/rohan/EDM-FastMRI/models/edm/brain/32dB/00013--uncond-ddpmpp-edm-gpus1-batch8-fp32-container_test/network-snapshot-000650.pkl",
+            ],
+        output_root=args.save_dir,
+        num_samples_per_model=3,
+        algo=args.algo,
+        device='cuda'
+    )
+    
 
 if __name__ == "__main__":
     main()
+    
     

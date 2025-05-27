@@ -37,7 +37,7 @@ import torch
 center_slice     = 2
 ACS_size         = 20
 
-snr = "32dB"
+snr = "12dB"
 
 if snr == "32dB":
     noise_amp = np.sqrt(0)
@@ -50,8 +50,12 @@ ksp_files_train = sorted(glob.glob("/data/datasets/fastmri/multicoil_val/**.h5")
 ksp_files = []
 
 for files in ksp_files_train:
-    if 'AXT2' in files:
+    if 'AXT1' in files or 'FLAIR' in files:
         ksp_files.append(files)
+
+# for files in ksp_files_train:
+#     if 'AXT2' in files:
+#         ksp_files.append(files)
 
 print("Len ksp files: ", len(ksp_files))
 
@@ -62,7 +66,14 @@ indexes = [i for i in range(total_iterations)]
 for i in tqdm(range(total_iterations)):
     idx = indexes[i]
     slice_idx  = center_slice
-
+    
+    fname = os.path.basename(ksp_files[idx])
+    if 'AXT1POST' in fname: tag = 't1post'
+    elif 'AXT1PRE'  in fname: tag = 't1pre'
+    elif 'AXT1'     in fname: tag = 't1'
+    elif 'FLAIR'    in fname: tag = 'flair'
+    else:                   tag = 'other'
+    
     # Load MRI samples and maps
     with h5py.File(ksp_files[idx], 'r') as contents:
         # Get k-space for specific slice
@@ -241,7 +252,7 @@ for i in tqdm(range(total_iterations)):
     print("Mask R=10: " + str((384*384)/np.sum(mask_10)))
     print('\nStep ' + str(i) + ' Done')
 
-    path = '/data/datasets/fastmri/brain_val/' + str(snr) + "/"
+    path = '/data/datasets/fastmri/brain_val_t1/' + str(snr) + "/"
     if not os.path.exists(path):
         os.makedirs(path)
 
@@ -258,7 +269,7 @@ for i in tqdm(range(total_iterations)):
                 'mask_9': torch.tensor(mask_9),
                 'mask_10': torch.tensor(mask_10),
                 'norm_consts_99': norm_const_99_white,},
-                path + 'sample_' + str(i) + '.pt')
+                os.path.join(path, f'sample_{tag}_{i}.pt'))
     
     torch.save({"noise_var_noisy": var},
-               path + 'noise_var_' + str(i) + '.pt')
+               os.path.join(path, f'noise_var_{tag}_{i}.pt'))
