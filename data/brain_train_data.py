@@ -1,19 +1,80 @@
-def forward_fs(img, m):
-    coil_imgs = img*m
-    return bart(1, 'fft -u 3', coil_imgs.transpose(1, 2, 0)).transpose(2, 0, 1)
+import sys
+import os
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ['TOOLBOX_PATH'] = '/home/rohan/bart/bart-0.9.00'
+sys.path.append('/home/rohan/bart/bart-0.9.00/python')
+import numpy as np
+import h5py
+import sigpy as sp
+import glob
+import random
+import argparse
+import matplotlib.pyplot as plt
+from tqdm import tqdm as tqdm_base
 
-def normalization_const(s, gt):                   
-    # Get normalization constant from undersampled RSS
-    gt_maps_cropped = sp.resize(s, [s.shape[0], 384, 384])
-    gt_ksp_cropped = forward_fs(gt[None,...], gt_maps_cropped)
-    # zero out everything but ACS
-    gt_ksp_acs_only = sp.resize(sp.resize(gt_ksp_cropped, (s.shape[0], ACS_size, ACS_size)), gt_ksp_cropped.shape)
-    # make RCS img
-    ACS_img = sp.rss(sp.ifft(gt_ksp_acs_only, axes =(-2,-1)), axes=(0,))
-    norm_const_99 = np.percentile(np.abs(ACS_img), 99)
+from bart import bart
+import torch
+from multiprocessing import Pool
+
+from data_utils import forward_fs, normalization_const, tqdm
+
+parser = argparse.ArgumentParser(description="Process MRI volumes for training set.")
+
+parser.add_argument('--max_volumes', type=int, default=200, help='Maximum number of volumes to process')
+parser.add_argument('--num_slices', type=int, default=1, help='Number of slices per volume')
+parser.add_argument('--h5_folder', type=str, required=True, help='Path to input folder containing .h5 files')
+parser.add_argument('--output_folder', type=str, default="/data/datasets/fastmri/", help='Path to output folder to save results')
+parser.add_argument('--random_seed', type=int, default=42, help='Seed for consistent sampling')
+parser.add_argument('--noise_level', type=str, default="32dB", choices=["32dB", "22dB", "12dB"], help='Noise level to add')
+parser.add_argument('--nproc', type=int, default=30, help='Number of CPU cores to use')
+parser.add_argument('--acs_size', type=int, default=24, help='Number of ACS lines to use')
+
+
+args = parser.parse_args()
+
+device           = sp.cpu_device
+n_proc           = args.nproc # number of cpu cores to use, when possible
+num_slices       = args.num_slices # 5
+center_slice     = 2
+ACS_size         = args.acs_size
+imsize           = 384
+
+db = args.noise_level
+
+if db == "32dB":
+    noise_amp = np.sqrt(0)
+elif db == "22dB":
+    noise_amp = np.sqrt(10)
+elif db == "12dB":
+    noise_amp = np.sqrt(100)
+else:
+    raise ValueError(f"Unsupported db level: {db}")
     
-    return norm_const_99
+h5_folder = args.h5_folder
+ksp_files = [os.path.join(h5_folder, f) for f in os.listdir(h5_folder) if f.endswith(".h5")]
+if not ksp_files:
+    raise FileNotFoundError(f"No .h5 files found in {h5_folder}")
+print(f"Found {len(ksp_files)} .h5 files in {h5_folder}")
 
+max_volumes = args.max_volumes if args.max_volumes < len(ksp_files) else len(ksp_files)
+total_iterations = max_volumes * num_slices
+
+all_possible = list(range(len(ksp_files) * num_slices))
+rng = np.random.default_rng(seed=args.random_seed)
+indexes = rng.choice(all_possible, size=total_iterations, replace=False).tolist()
+
+
+x_est_gt = torch.zeros(total_iterations, imsize, imsize, dtype=torch.complex64)
+x_est = torch.zeros(total_iterations, imsize, imsize, dtype=torch.complex64)
+u_images = torch.zeros(total_iterations, imsize, imsize, dtype=torch.complex64)
+norm_consts_99 = torch.zeros(total_iterations, dtype=torch.float32)
+noise_var_noisy = torch.zeros(total_iterations, dtype=torch.float32)
+
+# path = "/data/datasets/fastmri/brain_train_d384_s200/"
+path = args.output_folder + f"brain_train_d{imsize}_s{max_volumes*num_slices}" + f"/{db}"
+if not os.path.exists(path + "/ksp/"):
+    os.makedirs(path + "/ksp/")
+    
 def task(i):
     idx = indexes[i]
     sample_idx = idx // num_slices
@@ -33,7 +94,7 @@ def task(i):
     print(f"cimg shape: {cimg.shape}")
     print(f"noise_flat shape: {noise_flat.shape}")
     ##
-    cimg_white = sp.resize(bart(1, 'whiten', cimg[:,:,None,:], noise_flat[:,None,None,:]).squeeze(), [384, 384, cimg.shape[2]])
+    cimg_white = sp.resize(bart(1, 'whiten', cimg[:,:,None,:], noise_flat[:,None,None,:]).squeeze(), [imsize, imsize, cimg.shape[2]])
     cimg_white_noisy = cimg_white + (noise_amp / np.sqrt(2))*(np.random.normal(size=cimg_white.shape) + 1j * np.random.normal(size=cimg_white.shape))
     
     ksp_white = bart(1, 'fft -u 3', cimg_white)
@@ -51,8 +112,8 @@ def task(i):
     cimg_white = cimg_white.transpose(2, 0, 1)  
     cimg_white_noisy = cimg_white_noisy.transpose(2, 0, 1)  
 
-    norm_const_99_white = normalization_const(s_maps_white, gt_img_white_cropped)
-    norm_const_99_white_noisy = normalization_const(s_maps_white_noisy, gt_img_white_cropped_noisy)
+    norm_const_99_white = normalization_const(s_maps_white, gt_img_white_cropped, ACS_size=ACS_size)
+    norm_const_99_white_noisy = normalization_const(s_maps_white_noisy, gt_img_white_cropped_noisy, ACS_size=ACS_size)
     ksp_white = ksp_white / norm_const_99_white
     ksp_white_noisy = ksp_white_noisy / norm_const_99_white_noisy
     s_maps_white = bart(1, 'ecalib -m 1 -c0', ksp_white.transpose(1, 2, 0)[:,:,None,:]).squeeze().transpose(2, 0, 1)
@@ -78,90 +139,6 @@ def task(i):
     print('u norm: ' + str(np.linalg.norm(u_cropped_white_noisy)))
     
     return i, gt_img_white_cropped, gt_img_white_cropped_noisy, u_cropped_white_noisy, norm_const_99_white_noisy, var_noisy, ksp_white_noisy, s_maps_white_noisy
-
-import sys
-import os
-os.environ["OMP_NUM_THREADS"] = "1"
-os.environ['TOOLBOX_PATH'] = '/home/rohan/bart/bart-0.9.00'
-sys.path.append('/home/rohan/bart/bart-0.9.00/python')
-import numpy as np
-import h5py
-import sigpy as sp
-import glob
-import random
-import argparse
-import matplotlib.pyplot as plt
-from tqdm import tqdm as tqdm_base
-def tqdm(*args, **kwargs):
-    if hasattr(tqdm_base, '_instances'):
-        for instance in list(tqdm_base._instances):
-            tqdm_base._decr_instances(instance)
-    return tqdm_base(*args, **kwargs)
-
-from bart import bart
-import torch
-from multiprocessing import Pool
-
-
-parser = argparse.ArgumentParser(description="Process MRI volumes for training set.")
-
-parser.add_argument('--max_volumes', type=int, default=200, help='Maximum number of volumes to process')
-parser.add_argument('--num_slices', type=int, default=1, help='Number of slices per volume')
-parser.add_argument('--h5_folder', type=str, required=True, help='Path to input folder containing .h5 files')
-parser.add_argument('--output_folder', type=str, default="/data/datasets/fastmri/", help='Path to output folder to save results')
-parser.add_argument('--random_seed', type=int, default=42, help='Seed for consistent sampling')
-
-args = parser.parse_args()
-
-device           = sp.cpu_device
-n_proc           = 30 # number of cpu cores to use, when possible
-num_slices       = args.num_slices # 5
-center_slice     = 2
-ACS_size         = 24
-
-db = "32dB"
-
-if db == "32dB":
-    noise_amp = np.sqrt(0)
-elif db == "22dB":
-    noise_amp = np.sqrt(10)
-elif db == "12dB":
-    noise_amp = np.sqrt(100)
-else:
-    raise ValueError(f"Unsupported db level: {db}")
-    
-### ROhan edits
-h5_folder = args.h5_folder
-ksp_files = [os.path.join(h5_folder, f) for f in os.listdir(h5_folder) if f.endswith(".h5")]
-if not ksp_files:
-    raise FileNotFoundError(f"No .h5 files found in {h5_folder}")
-print(f"Found {len(ksp_files)} .h5 files in {h5_folder}")
-
-# with open('/home/asad/Old/mri-score/data/ksp_files.npy', 'rb') as f:
-#     ksp_files = np.load(f)
-
-###
-
-max_volumes = args.max_volumes # len(ksp_files)
-total_iterations = max_volumes * num_slices
-
-# indexes = [i for i in range(total_iterations)]
-
-all_possible = list(range(len(ksp_files) * num_slices))
-rng = np.random.default_rng(seed=args.random_seed)
-indexes = rng.choice(all_possible, size=total_iterations, replace=False).tolist()
-
-
-x_est_gt = torch.zeros(total_iterations, 384, 384, dtype=torch.complex64)
-x_est = torch.zeros(total_iterations, 384, 384, dtype=torch.complex64)
-u_images = torch.zeros(total_iterations, 384, 384, dtype=torch.complex64)
-norm_consts_99 = torch.zeros(total_iterations, dtype=torch.float32)
-noise_var_noisy = torch.zeros(total_iterations, dtype=torch.float32)
-
-# path = "/data/datasets/fastmri/brain_train_d384_s200/"
-path = args.output_folder + f"brain_train_d384_s{max_volumes*num_slices}" + f"/{db}"
-if not os.path.exists(path + "/ksp/"):
-    os.makedirs(path + "/ksp/")
 
 with Pool(n_proc) as p:
     for i, gt_img_white_cropped, gt_img_white_cropped_noisy, u_cropped_white_noisy, norm_const_99, var_noisy, ksp_white_noisy, s_maps_white_noisy in tqdm(p.imap(task, range(total_iterations))):

@@ -13,42 +13,7 @@ import matplotlib.pyplot as plt
 from tqdm import tqdm as tqdm_base
 from bart import bart
 import torch
-
-# Fix tqdm multi-instance bug
-def tqdm(*args, **kwargs):
-    if hasattr(tqdm_base, '_instances'):
-        for inst in list(tqdm_base._instances):
-            tqdm_base._decr_instances(inst)
-    return tqdm_base(*args, **kwargs)
-
-# Constants
-center_slice = 2
-ACS_size     = 20
-H            = 384  # image dimension
-
-# Helper functions
-
-def forward_fs(img, m):
-    coil_imgs = img * m
-    return bart(1, 'fft -u 3', coil_imgs.transpose(1,2,0)).transpose(2,0,1)
-
-
-def normalization_const(s, gt):
-    """
-    Get normalization constant from undersampled RSS
-    """
-    gt_maps_cropped = sp.resize(s, [s.shape[0], H, H])
-    gt_ksp_cropped  = forward_fs(gt[None,...], gt_maps_cropped)
-    # zero out everything but ACS
-    gt_ksp_acs = sp.resize(
-        sp.resize(gt_ksp_cropped, (s.shape[0], ACS_size, ACS_size)),
-        gt_ksp_cropped.shape
-    )
-    ACS_img = sp.rss(
-        sp.ifft(gt_ksp_acs, axes=(-2,-1)),
-        axes=(0,)
-    )
-    return np.percentile(np.abs(ACS_img), 99)
+from data_utils import forward_fs, normalization_const, tqdm
 
 # CLI args
 parser = argparse.ArgumentParser(description="Generate noisy MRI samples with multiple masks per R-level")
@@ -56,7 +21,18 @@ parser.add_argument("--num_seeds",  type=int, default=1,
                     help="Number of different random masks per R-level")
 parser.add_argument("--start_seed", type=int, default=0,
                     help="Base seed for reproducible mask generation")
+parser.add_argument('--noise_level', type=str, default="32dB", choices=["32dB", "22dB", "12dB"], help='Noise level to add')
+parser.add_argument('--acs_size', type=int, default=20, help='Number of ACS lines to use')
+parser.add_argument('--h5_folder', type=str, default="/data/datasets/fastmri/multicoil_val", help='Path to input folder containing .h5 files')
+parser.add_argument('--output_root', type=str, default="/data/datasets/fastmri/", help='Path to output folder to save results')
+parser.add_argument('--contrast', type=str, default="t1-flair", choices=["t1-flair", "t2"], help='Contrast to filter for')
+
 args = parser.parse_args()
+
+# Constants
+center_slice = 2
+ACS_size     = args.acs_size
+H            = 384  # image dimension
 
 # Set top-level random seed and derive mask seeds
 random.seed(args.start_seed)
@@ -65,21 +41,24 @@ mask_seeds = [random.randint(0, 2**31 - 1) for _ in range(args.num_seeds)]
 R_levels = list(range(2, 11))  # 2..10
 
 # Determine noise amplitude based on SNR setting
-snr = "32dB"
+snr = args.noise_level
 if   snr == "32dB": noise_amp = np.sqrt(0)
 elif snr == "22dB": noise_amp = np.sqrt(10)
 elif snr == "12dB": noise_amp = np.sqrt(100)
 
 # Gather k-space files
-ksp_files_train = sorted(glob.glob("/data/datasets/fastmri/multicoil_val/*.h5"))
-#ksp_files = [f for f in ksp_files_train if 'AXT2' in f]
+ksp_files_train = sorted(glob.glob(args.h5_folder + "/*.h5"))
 ksp_files = []
 
 for files in ksp_files_train:
-    if 'AXT1' in files or 'FLAIR' in files:
-        ksp_files.append(files)
-        
-print(f"Len ksp files: {len(ksp_files)}")
+    if args.contrast == "t1-flair":
+        if 'AXT1' in files or 'FLAIR' in files:
+            ksp_files.append(files)
+    elif args.contrast == "t2":
+        if 'AXT2' in files:
+            ksp_files.append(files)
+
+print(f"Found {len(ksp_files)} {args.contrast} .h5 files in {args.h5_folder}")
 
 total_iterations = len(ksp_files)
 indexes = [i for i in range(total_iterations)]
@@ -88,11 +67,14 @@ indexes = [i for i in range(total_iterations)]
 for i in tqdm(range(len(ksp_files))):
     idx = indexes[i]
     fname = os.path.basename(ksp_files[idx])
-    if 'AXT1POST' in fname: tag = 't1post'
-    elif 'AXT1PRE'  in fname: tag = 't1pre'
-    elif 'AXT1'     in fname: tag = 't1'
-    elif 'FLAIR'    in fname: tag = 'flair'
-    else:                   tag = 'other'
+    if args.contrast == "t1-flair":
+        if 'AXT1POST' in fname: tag = 't1post'
+        elif 'AXT1PRE'  in fname: tag = 't1pre'
+        elif 'AXT1'     in fname: tag = 't1'
+        elif 'FLAIR'    in fname: tag = 'flair'
+        else:                   tag = 'other'
+    else:
+        tag = ""
     
     # 1) Load k-space
     with h5py.File(ksp_files[i], 'r') as contents:
@@ -176,7 +158,7 @@ for i in tqdm(range(len(ksp_files))):
         print(f"Mask R={R}: {density:.2f}")
 
     # ——— Save sample_i.pt and noise_var_i.pt
-    out_dir = f"/data/rohan/brain_val_t1_rmask/{snr}/"
+    out_dir = args.output_root + f"/val_rmask_{args.contrast}/{snr}/"
     os.makedirs(out_dir, exist_ok=True)
     torch.save({
         'gt':             torch.tensor(gt_img_white_cropped, dtype=torch.complex64),

@@ -1,0 +1,5 @@
+Loading network from "/home/rohan/PaDIS/training-runs/00081-aapm_3-uncond-ddpmpp-pedm-gpus1-batch4-fp32/network-snapshot-001281.pkl"...
+METRICS,001281,26.0066,26.2582,100
+METRICS,001281,25.5457,26.5749,96
+METRICS,001281,27.1214,27.4511,100
+METRICS,001281,27.5305,27.8173,100

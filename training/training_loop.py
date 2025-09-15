@@ -18,6 +18,7 @@ from torch_utils import misc
 import torchvision.utils as vutils
 import wandb
 
+from training.patch_loss import Patch_EDMLoss
 from diffusers import AutoencoderKL
 
 # sys.path.append('/home/rohan/PaDIS')
@@ -91,8 +92,8 @@ def dps_uncond(
     net,
     batch_size=1,
     resolution=384,
-    psize=96,
-    pad=96,                 # If you trained with padding, keep it; otherwise 0
+    psize=96,  # was 96
+    pad=96,     # was 96             # If you trained with padding, keep it; otherwise 0
     num_steps=50,
     sigma_min=0.003,
     sigma_max=10,
@@ -282,7 +283,7 @@ def training_loop(
     
     
     # mypath = '/data/datasets/fastmri/brain_train_384/32dB/noisy.pt'
-    mypath = '/data/datasets/fastmri/brain_train_d384_s500/32dB/noisy.pt'
+    mypath = '/data/datasets/fastmri/brain_train_t2_d384_s500/32dB/noisy.pt'
     
     #this should contain a mat file with a variable called 'images' of size 256x256xH where H is the number of training images
     imsize = 384
@@ -382,6 +383,8 @@ def training_loop(
     dist.update_progress(cur_nimg // 1000, total_kimg)
     stats_jsonl = None
     batch_mul_dict = {512: 1, 256: 1, 128: 4, 96: 8, 64: 16, 56: 16, 48: 16, 32: 32, 24: 32, 16: 64}
+    # added for full image: 
+    if padding == 0: batch_mul_dict[img_resolution] = 1
     if train_on_latents:
         p_list = np.array([(1 - real_p), real_p])
         patch_list = np.array([img_resolution // 2, img_resolution])
@@ -391,8 +394,12 @@ def training_loop(
         if padding:
             patch_list = np.array([16, 32, 64])
         else:
-            print("THIS SHOULD NEVER RUN")
-            patch_list = np.array([img_resolution//4, img_resolution//2, img_resolution])
+            # full image only
+            # print("THIS SHOULD NEVER RUN")
+            # patch_list = np.array([img_resolution//4, img_resolution//2, img_resolution])
+            patch_list = np.array([img_resolution])
+            p_list     = np.array([1.0])
+            
         batch_mul_avg = np.sum(np.array(p_list) * np.array([4, 2, 1]))  # 2
     while True:
 
@@ -425,8 +432,13 @@ def training_loop(
                         images = latent_scale_factor * images
 
                 labels = labels.to(device)
-                loss = loss_fn(net=ddp, images=images, patch_size=patch_size, resolution=img_resolution,
+                
+                #added for full-image support
+                if isinstance(loss_fn, Patch_EDMLoss):
+                    loss = loss_fn(net=ddp, images=images, patch_size=patch_size, resolution=img_resolution,
                                labels=labels, augment_pipe=augment_pipe)
+                else:
+                    loss = loss_fn(net=ddp, images=images, labels=labels, augment_pipe=augment_pipe)
 
                 training_stats.report('Loss/loss', loss)
                 loss.sum().mul(loss_scaling / batch_gpu_total / batch_mul).backward()
