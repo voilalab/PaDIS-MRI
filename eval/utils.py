@@ -109,9 +109,9 @@ def makeFigures(noisy2,
 
 
 def post_eval_normalize(
-    recon_dir: str | os.PathLike,
-    val_dir: str | os.PathLike,
-    plot_dir: str | os.PathLike,
+    recon_dir: str,
+    val_dir: str,
+    plot_dir: str,
     json_basename: str = "results",
     mask_select: Optional[int] = None,
 ) -> Dict:

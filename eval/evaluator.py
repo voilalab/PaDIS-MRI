@@ -7,7 +7,6 @@ import glob
 import threading
 import numpy as np
 import torch
-import dnnlib
 import tqdm
 import time
 import argparse
@@ -19,6 +18,11 @@ from skimage.metrics import peak_signal_noise_ratio as psnr, structural_similari
 from numpy.fft import fftshift
 import matplotlib.pyplot as plt
 from typing import List, Tuple
+
+padis_path = os.path.join(os.path.dirname(__file__), '..')
+sys.path.insert(0, padis_path)
+import dnnlib
+
 
 os.environ['TOOLBOX_PATH'] = '/home/rohan/bart/bart-0.9.00'
 sys.path.append('/home/rohan/bart/bart-0.9.00/python')

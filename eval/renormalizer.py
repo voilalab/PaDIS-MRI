@@ -24,7 +24,7 @@ def normalization_const_from_ksp(fs_ksp):
     # print(f"Shape fs ksp: {fs_ksp.shape}")
     ksp_numpy = fs_ksp.squeeze(0).cpu().numpy()
     # print(f"after 1 sqeeze: {ksp_numpy.shape}")
-    ACS_size = 24  
+    ACS_size = 20  
     num_coils, H, W = ksp_numpy.shape
     
     ksp_acs_only = sp.resize(sp.resize(ksp_numpy, (num_coils, ACS_size, ACS_size)), ksp_numpy.shape)
@@ -59,9 +59,7 @@ def main(args):
     recon_dir = Path(args.recon_dir)
     val_dir = Path(args.val_dir)
     
-    # Automatically determine plot directory from recon directory if not specified
     if args.plot_dir is None:
-        # e.g., ~/mri/mri_padis25_t1_redo_metrics/recons -> ~/mri/mri_padis25_t1_redo_metrics/new_plots
         plot_dir = recon_dir.parent / "new_plots"
     else:
         plot_dir = Path(args.plot_dir)
@@ -69,7 +67,6 @@ def main(args):
     plot_dir.mkdir(parents=True, exist_ok=True)
     print(f"Saving plots to: {plot_dir}")
     
-    # Create subdirectories for individual image types if needed
     if args.adjoint:
         adjoint_dir = plot_dir / "adjoint"
         adjoint_dir.mkdir(parents=True, exist_ok=True)
@@ -82,10 +79,9 @@ def main(args):
     
     json_output_path = plot_dir / args.json_filename
     
-    # Try different reconstruction file patterns
     patterns = [
-        f"recon_admm_mask{args.mask_select}_*.npy",  # exactly this mask id
-        "recon_admm_mask*_*.npy",                    # any mask id (fallback)
+        f"recon_admm_mask{args.mask_select}_*.npy",  
+        "recon_admm_mask*_*.npy",                    
         "recon_admm_*.npy",
         "recon_patch_*.npy",
         "recon_whole_*.npy",
@@ -107,9 +103,7 @@ def main(args):
         return
 
     results = {"per_image": {}}
-    # ---- choose the right regex for the chosen pattern ----
     if "admm_mask" in pattern_used:
-        # recon_admm_mask{mask}_{idx}.npy
         regex_pattern = r'^recon_admm_mask(?P<mask>\d+)_(?P<idx>\d+)\.npy$'
     elif "admm" in pattern_used:
         regex_pattern = r'^recon_admm_(?P<idx>\d+)\.npy$'
@@ -126,11 +120,9 @@ def main(args):
             print(f"Warning: Skipping file with unexpected name format: {recon_file.name}")
             continue
 
-        # If the filename encodes a mask id, enforce it matches --mask-select
         if "mask" in m.groupdict():
             mask_in_name = int(m.group("mask"))
             if mask_in_name != args.mask_select:
-                # Skip files from other masks (useful when using the wildcard pattern)
                 continue
 
         sample_idx = int(m.group("idx"))
@@ -155,7 +147,7 @@ def main(args):
             print(f"Warning: Key '{mask_str}' not found in sample {sample_idx}. Skipping.")
             continue
 
-        norm_val = 1.0 # normalization_const_from_ksp(fs_ksp)
+        norm_val = normalization_const_from_ksp(fs_ksp)
         epsilon = 1e-9
         
         gt_norm = torch.abs(gt) / (norm_val + epsilon)
@@ -180,12 +172,9 @@ def main(args):
         adjoint = mri_op.adjoint(us_ksp)
         adjoint_norm_2d = (torch.abs(adjoint) / (norm_val + epsilon)).squeeze().cpu().numpy()
 
-        # Determine vmax for consistent scaling
         vmax = np.percentile(gt_norm_2d, 99.5)
 
-        # Save images based on flags
         if args.side_by_side:
-            # Original combined plot
             fig, axes = plt.subplots(1, 3, figsize=(18, 6))
 
             axes[0].imshow(adjoint_norm_2d, cmap='gray', vmax=vmax)

@@ -3,10 +3,11 @@ import sys
 import json
 import argparse
 import pickle
-sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
-import dnnlib
 import torch
 from pathlib import Path
+
+sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
+import dnnlib
 
 from evaluator import DPSHyperEvaluator
 from utils import post_eval_normalize

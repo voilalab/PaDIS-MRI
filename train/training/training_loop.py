@@ -10,7 +10,7 @@ import pickle
 import psutil
 import numpy as np
 import torch
-sys.path.append('/home/rohan/PaDIS/')
+sys.path.append(os.path.join(os.path.dirname(__file__), '..', '..'))
 import dnnlib
 from torch_utils import distributed as dist
 from torch_utils import training_stats

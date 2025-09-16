@@ -5,8 +5,6 @@ import torch.nn.functional as F
 from matplotlib import pyplot as plt
 from typing import Optional
 
-sys.path.append('/home/rohan/PaDIS/odlstuff')
-
 class MRI_utils:
     """
     Defines the forward and adjoint operations for multi-coil MRI reconstruction.

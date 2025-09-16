@@ -98,7 +98,6 @@ def dps2(
             residual_flat = residual.reshape(x.shape[0], -1)
             sse_ind = torch.norm(residual_flat, dim=-1)**2
             sse = torch.sum(sse_ind)
-            print(f"sse: {sse.shape}")
 
             # gradient of SSE w.r.t. x_cplx
             likelihood_grad = torch.autograd.grad(outputs=sse, inputs=x)[0]
@@ -253,7 +252,6 @@ def dps_edm(
         Ax = inverseop.forward(den_real)
         residual = measurement - Ax
         sse = torch.sum(torch.abs(residual).view(residual.shape[0], -1)**2, dim=1)  # [B]
-        print(f"sse: {sse}")
         # gradient of SSE w.r.t. x_cplx
         grad_l  = torch.autograd.grad(outputs=sse, inputs=x)[0]
 

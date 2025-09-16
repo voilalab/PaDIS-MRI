@@ -3,11 +3,15 @@
 paper "Elucidating the Design Space of Diffusion-Based Generative Models"."""
 
 import os
+import sys
 import re
 import json
 import click
 import torch
+
+sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 import dnnlib
+
 from torch_utils import distributed as dist
 from training import training_loop
 

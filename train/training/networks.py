@@ -4,6 +4,10 @@
 
 import numpy as np
 import torch
+import os
+import sys
+
+sys.path.append(os.path.join(os.path.dirname(__file__), '..', '..'))
 from torch_utils import persistence
 from torch.nn.functional import silu
 #import tinycudann as tcnn

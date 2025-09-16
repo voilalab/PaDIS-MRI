@@ -1,4 +1,8 @@
 import torch
+import os
+import sys
+
+sys.path.append(os.path.join(os.path.dirname(__file__), '..', '..'))
 from torch_utils import persistence
 
 @persistence.persistent_class
