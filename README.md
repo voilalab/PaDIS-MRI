@@ -17,30 +17,27 @@ Abstract: *Magnetic resonance imaging (MRI) requires long acquisition times, rai
 
 ### Preparing datasets
 1. Create a directory: ```mkdir /data/datasets/fastmri```. 
-2. Begin by downloading the brain, multicoil training and validation datasets from the [NYU Langone Health fastMRI Dataset](https://fastmri.med.nyu.edu/) to the above directory. 
+2. Begin by downloading the brain, multicoil training and validation datasets from the [NYU Langone Health fastMRI Dataset](https://fastmri.med.nyu.edu/) to the above directory. In this work, we use *brain_multicoil_train_batch_9* and *brain_multicoil_val_batch_1*. 
 3. Unzip the files to get sets of training and validation ```.h5``` files. 
 4. Run the following commands from ROOT to generate the each dataset: 
   - Training: ```python data/brain_train_data.py --h5_folder /data/datasets/multicoil_train --num_slices 1 --output_root /data/datasets/fastmri --max_volumes 200```
   - Validation: ```python data/brain_val_data.py --h5_folder /data/datasets/multicoil_val  --output_root /data/datasets/fastmri --contrast t2```
 
-### Model setup
-First, create a folder called `training-runs` in the base directory. This will be where checkpoints are stored.
-
-*Please note that training and reconstruction of colored images is currently not supported but will be updated soon. Thanks for your patience!*
-
 ### Train Patch Diffusion
+To train PaDIS-MRI or FastMRI-EDM from scratch, modify the shell script ```bash/train_padis.sh``` or ```bash/train_edm.sh``` with your data and output paths as well as desired hyperparameters. The default settings are those used in our paper. 
 
-You can train new models using `train.py`. For example:
-
-```.bash
-# Train DDPM++ model using 4 GPUs with batch size of 16
-torchrun --standalone --nproc_per_node=4 train.py --outdir=training-runs --data=mydata --cond=0 --arch=ddpmpp --batch=16 --lr=1e-4 --dropout=0.05 --augment=0 --real_p=0.5 --padding=1 --tick=2 --snap=10 --pad_width=64
-
+From ROOT, run:
+```bash
+bash train_padis.sh
 ```
 
-Please see [train.py](./train.py) for more information on the hyperparameters.
+```bash
+bash train_edm.sh
+```
 
-### Image Reconstruction
+[Wandb](https://wandb.ai/) can be used to track progress. Please see the relevant training script ([fastmri-train.py](./train/fastmri-edm/train.py) and [padismri-train.py](./train/padis-mri/train.py)) for more information on the hyperparameters.
+
+### Evaluation
 
 After the checkpoint has been trained, perform image reconstruction with `inverse_nodist.py`. Create a new directory called image_dir containing png files consisting of the testing dataset; the reconstruction algorithm will be run on all images inside this directory. For example:
 ```.bash
