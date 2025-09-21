@@ -34,7 +34,7 @@ args = parser.parse_args()
 
 device           = sp.cpu_device
 n_proc           = args.nproc # number of cpu cores to use, when possible
-num_slices       = args.num_slices # 5
+num_slices       = args.num_slices 
 center_slice     = 2
 ACS_size         = args.acs_size
 imsize           = 384
