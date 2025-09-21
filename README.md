@@ -16,18 +16,39 @@ Abstract: *Magnetic resonance imaging (MRI) requires long acquisition times, rai
 * Also see [BART Installation Guide](https://mrirecon.github.io/bart/installation.html) for help on installing the BART (Berkeley Advanced Reconstruction Toolbox) package for MRI reconstruction tools.
 
 ### Preparing datasets
-1. Create a directory: ```mkdir /data/datasets/fastmri```. 
+1. Create a data directory: 
+```bash
+mkdir /data/datasets/fastmri
+```
 2. Begin by downloading the brain, multicoil training and validation datasets from the [NYU Langone Health fastMRI Dataset](https://fastmri.med.nyu.edu/) to the above directory. In this work, we use *brain_multicoil_train_batch_9* and *brain_multicoil_val_batch_1*. 
-3. Unzip the files to get sets of training and validation ```.h5``` files. 
-4. Run the following commands from ROOT to generate the each dataset: 
+3. Unzip the files to get sets of training and validation ```.h5``` files in ```multicoil_train``` and ```multicoil_val```, respectively. 
+4. Run the following commands from ROOT to generate a training dataset of particular size. The example command below will generate a dataset of 200 slices (1 slice from each of 200 randomly sampled volumes (containing a mix of contrast types) in the ```multicoil_train``` directory). Training dataset images are normalized using an ACS region of 24 using the BART toolkit.
   - Training: 
   ```bash
-  python data/brain_train_data.py --h5_folder /data/datasets/multicoil_train --num_slices 1 --output_root /data/datasets/fastmri --max_volumes 200
+  python data/brain_train_data.py --h5_folder /data/datasets/fastmri/multicoil_train --num_slices 1 --output_root /data/datasets/fastmri --max_volumes 200
   ```
+  This will generate a training set directory ```/data/datasets/fastmri/brain_train_d200/32dB``` containing your data. 
+
   - Validation: 
-  ```bash
-  python data/brain_val_data.py --h5_folder /data/datasets/multicoil_val  --output_root /data/datasets/fastmri --contrast t2
-  ```
+  To generate a validation set, you must first process the validation ```.h5``` files and then subsample them to create T2 and T1+FLAIR evaluation sets. 
+    - First run the following to generate the T2 evaluation dataset:
+    ```bash
+    python data/brain_val_data.py --h5_folder /data/datasets/fastmri/multicoil_val  --output_root /data/datasets/fastmri --contrast t2
+    ```
+    This will create the t2 evaluation set at ```/data/datasets/fastmri/val_t2/32dB```.
+
+    - Then run the following to process the remaining T1+FLAIR volumes:
+      ```bash
+    python data/brain_val_data.py --h5_folder /data/datasets/multicoil_val  --output_root /data/datasets/fastmri --contrast t1-flair
+    ```
+    This will create the t1-flair evaluation set at ```/data/datasets/fastmri/val_t1-flair/32dB```.
+  
+    - Finally, run the following command to subsample 32 T1+FLAIR samples (25 T1 and 7 FLAIR) to use in the evaluation set. 
+    ```bash
+    python data/subsample_val_by_contrast.py 
+    ```
+  
+  Now, we have our training set (```/data/datasets/fastmri/brain_train_d200/32dB```) and evaluation sets for our two contrast types (```/data/datasets/fastmri/val_t2/32dB``` and ```/data/datasets/fastmri/val_t1-flair/32dB```).
 
 ### Train Patch Diffusion
 To train PaDIS-MRI or FastMRI-EDM from scratch, modify the shell scripts [train_padis.sh](./bash/train_padis.sh) or [train_edm.sh](./bash/train_edm.sh) with your data and output paths as well as desired hyperparameters. The default settings are those used in our paper. 
