@@ -48,12 +48,14 @@ mkdir /data/datasets/fastmri
       ```bash
       python data/subsample_val_by_contrast.py
       ```
+      This will create the subsampled t1-flair evaluation set at ```/data/datasets/fastmri/val_t1-flair_subsamp/32dB```.
+
   
   Three datasets have now been generated:
   - Training (200 slices): ```/data/datasets/fastmri/brain_train_d200/32dB``` 
   - Evaluation:
     - T2 (50 T2 that are subsampled in the eval script directly): ```/data/datasets/fastmri/val_t2/32dB```
-    - T1 (25 T1, 7 FLAIR): ```/data/datasets/fastmri/val_t1-flair/32dB```
+    - T1 (25 T1, 7 FLAIR): ```/data/datasets/fastmri/val_t1-flair_subsamp/32dB```
 
 ### Train Patch Diffusion
 To train PaDIS-MRI or FastMRI-EDM from scratch, modify the shell scripts [train_padis.sh](./bash/train_padis.sh) or [train_edm.sh](./bash/train_edm.sh) with your data and output paths as well as desired hyperparameters. The default settings are those used in our paper. 

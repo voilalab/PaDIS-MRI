@@ -67,7 +67,8 @@ def detect_contrast(input_dir: str, fname: str, prefer_name: bool = True, fallba
 def main():
     p = argparse.ArgumentParser(description="Sample and rename validation set for brain MRI with contrast counts")
     p.add_argument("--input_dir", "-i", required=True, help="Directory containing .pt files")
-    p.add_argument("--output_dir", "-o", default="brain_val_out", help="Directory to copy and rename sampled files into")
+    p.add_argument("--output_dir", "-o", default="val_t1-flair_subsamp", help="Directory to copy and rename sampled files into")
+    p.add_argument("--snr", type=float, default=32.0, help="SNR level (dB) for folder naming")
 
     p.add_argument("--flair-count", type=int, default=7, help="Number of FLAIR samples")
     p.add_argument("--t1-count", type=int, default=25, help="Number of T1 samples (generic pool)")
@@ -152,16 +153,17 @@ def main():
             sampled_t1 += rng.sample(fallback_pool, still_need)
     sampled += sampled_t1
 
-    os.makedirs(args.output_dir, exist_ok=True)
+    outdir = os.path.join(args.output_dir, f"{int(args.snr)}dB")
+    os.makedirs(outdir, exist_ok=True)
 
     sampled_sorted = sorted(sampled)
 
-    mapping_path = os.path.join(args.output_dir, 'mapping.txt')
+    mapping_path = os.path.join(outdir, 'mapping.txt')
     with open(mapping_path, 'w') as mapf:
         for idx, fname in enumerate(sampled_sorted):
             new_name = f"sample_{idx}.pt"
             src = os.path.join(args.input_dir, fname)
-            dst = os.path.join(args.output_dir, new_name)
+            dst = os.path.join(outdir, new_name)
             shutil.copy(src, dst)
             mapf.write(f"{new_name} <- {fname}\n")
             print(f"Copied and renamed {fname} -> {new_name}")
