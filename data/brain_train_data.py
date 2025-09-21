@@ -23,7 +23,7 @@ parser = argparse.ArgumentParser(description="Process MRI volumes for training s
 parser.add_argument('--max_volumes', type=int, default=200, help='Maximum number of volumes to process')
 parser.add_argument('--num_slices', type=int, default=1, help='Number of slices per volume')
 parser.add_argument('--h5_folder', type=str, required=True, help='Path to input folder containing .h5 files')
-parser.add_argument('--output_folder', type=str, default="/data/datasets/fastmri/", help='Path to output folder to save results')
+parser.add_argument('--output_root', type=str, default="/data/datasets/fastmri/", help='Path to output folder to save results')
 parser.add_argument('--random_seed', type=int, default=42, help='Seed for consistent sampling')
 parser.add_argument('--noise_level', type=str, default="32dB", choices=["32dB", "22dB", "12dB"], help='Noise level to add')
 parser.add_argument('--nproc', type=int, default=30, help='Number of CPU cores to use')
@@ -71,7 +71,7 @@ norm_consts_99 = torch.zeros(total_iterations, dtype=torch.float32)
 noise_var_noisy = torch.zeros(total_iterations, dtype=torch.float32)
 
 # path = "/data/datasets/fastmri/brain_train_d384_s200/"
-path = args.output_folder + f"brain_train_d{imsize}_s{max_volumes*num_slices}" + f"/{db}"
+path = args.output_root + f"brain_train_d{imsize}_s{max_volumes*num_slices}" + f"/{db}"
 if not os.path.exists(path + "/ksp/"):
     os.makedirs(path + "/ksp/")
     
