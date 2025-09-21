@@ -41,6 +41,13 @@ def parse_int_list(s):
             ranges.append(int(p))
     return ranges
 
+def parse_float_list(s):
+    if isinstance(s, list): return s
+    out = []
+    for p in s.split(','):
+        out.append(float(p))
+    return out
+
 #----------------------------------------------------------------------------
 
 @click.command()
@@ -53,7 +60,8 @@ def parse_int_list(s):
 @click.option('--four_channels',       help='Number of Fourier embedding freqs', metavar='INT',                  type=int, default=1, show_default=True)
 @click.option('--hash_channels',       help='Number of hash embedding outputs', metavar='INT',                  type=int, default=1, show_default=True)
 @click.option('--pad_width',       help='Width on all sides of zero padding', metavar='INT',                  type=int, required=True)
-
+@click.option('--patch-list',    help='Comma-separated patch sizes, e.g. 96,192,384', type=str)
+@click.option('--patch-probs',   help='Comma-separated probabilities for patch sizes, e.g. 0.2,0.3,0.5', type=str)
 
 # Main options.
 @click.option('--outdir',        help='Where to save the results', metavar='DIR',                   type=str, required=True)
@@ -121,6 +129,11 @@ def main(**kwargs):
     c.four_channels = opts.four_channels
     c.hash_channels = opts.hash_channels
     c.pad_width = opts.pad_width
+    
+    if opts.patch_list is not None:
+        c.patch_list = parse_int_list(opts.patch_list)
+    if opts.patch_probs is not None:
+        c.patch_probs = parse_float_list(opts.patch_probs)
 
     # Validate dataset options.
     # try:

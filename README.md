@@ -24,18 +24,18 @@ Abstract: *Magnetic resonance imaging (MRI) requires long acquisition times, rai
   - Validation: ```python data/brain_val_data.py --h5_folder /data/datasets/multicoil_val  --output_root /data/datasets/fastmri --contrast t2```
 
 ### Train Patch Diffusion
-To train PaDIS-MRI or FastMRI-EDM from scratch, modify the shell script ```bash/train_padis.sh``` or ```bash/train_edm.sh``` with your data and output paths as well as desired hyperparameters. The default settings are those used in our paper. 
+To train PaDIS-MRI or FastMRI-EDM from scratch, modify the shell scripts ```bash/train_padis.sh``` or ```bash/train_edm.sh``` with your data and output paths as well as desired hyperparameters. The default settings are those used in our paper. 
 
 From ROOT, run:
 ```bash
-bash train_padis.sh
+bash bash/train_padis.sh
 ```
 
 ```bash
-bash train_edm.sh
+bash bash/train_edm.sh
 ```
 
-[Wandb](https://wandb.ai/) can be used to track progress. Please see the relevant training script ([fastmri-train.py](./train/fastmri-edm/train.py) and [padismri-train.py](./train/padis-mri/train.py)) for more information on the hyperparameters.
+[Wandb](https://wandb.ai/) can be used to track progress. Please see the relevant training scripts ([fastmri-train.py](./train/fastmri-edm/train.py) and [padismri-train.py](./train/padis-mri/train.py)) for more information on the hyperparameters.
 
 ### Evaluation
 

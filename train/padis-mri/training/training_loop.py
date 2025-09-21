@@ -76,6 +76,8 @@ def training_loop(
     device              = torch.device('cuda'),
     four_channels = 1,              # Always keep as 1
     hash_channels = 1,              # Always keep as 1
+    patch_list=None,
+    patch_probs=None,
 ):
     start_time = time.time()
     np.random.seed((seed * dist.get_world_size() + dist.get_rank()) % (1 << 31))
@@ -191,20 +193,40 @@ def training_loop(
     batch_mul_dict = {512: 1, 256: 1, 128: 4, 96: 8, 64: 16, 56: 16, 48: 16, 32: 32, 24: 32, 16: 64}
     # added for full image: 
     if padding == 0: batch_mul_dict[img_resolution] = 1
-    if train_on_latents:
-        p_list = np.array([(1 - real_p), real_p])
-        patch_list = np.array([img_resolution // 2, img_resolution])
-        batch_mul_avg = np.sum(p_list * np.array([2, 1]))
+    
+    user_supplied = (patch_list is not None) and (patch_probs is not None)
+    if user_supplied:
+        patch_list = np.array([int(x) for x in patch_list], dtype=int)
+        p_list = np.array([float(x) for x in patch_probs], dtype=float)
+        assert len(patch_list) == len(p_list), "patch_list and patch_probs must have the same length."
+        assert np.all(patch_list > 0), "patch sizes must be positive integers."
+
+        s = p_list.sum()
+        if s <= 0:
+            raise ValueError("patch_probs must sum to a positive value.")
+        p_list = p_list / s  
+
+        for ps in patch_list:
+            if int(ps) not in batch_mul_dict:
+                raise ValueError("Unknown patch size encountered. Must be one of the following: " + str(list(batch_mul_dict.keys())))
+
+        batch_mul_avg = float(np.sum([p * batch_mul_dict.get(int(ps), 1) for ps, p in zip(patch_list, p_list)]))
     else:
-        p_list = np.array([(1-real_p)*2/5, (1-real_p)*3/5, real_p])
-        if padding:
-            patch_list = np.array([16, 32, 64])
+        if train_on_latents:
+            p_list = np.array([(1 - real_p), real_p])
+            patch_list = np.array([img_resolution // 2, img_resolution])
+            batch_mul_avg = np.sum(p_list * np.array([2, 1]))
         else:
-            # full image only
-            patch_list = np.array([img_resolution])
-            p_list     = np.array([1.0])
+            p_list = np.array([(1-real_p)*2/5, (1-real_p)*3/5, real_p])
+            if padding:
+                patch_list = np.array([16, 32, 64])
+            else:
+                # full image only
+                patch_list = np.array([img_resolution])
+                p_list     = np.array([1.0])
+                
+            batch_mul_avg = np.sum(np.array(p_list) * np.array([4, 2, 1]))  # 2
             
-        batch_mul_avg = np.sum(np.array(p_list) * np.array([4, 2, 1]))  # 2
     while True:
 
         # Accumulate gradients.
