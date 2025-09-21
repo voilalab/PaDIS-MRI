@@ -4,7 +4,7 @@
 
 ![Teaser image](./docs/data_efficiency.png)
 
-**Learning Image Priors through Patch-based Diffusion Models for Solving Inverse Problems**<br>
+**PaDIS-MRI: Patch-Based Diffusion for Data-Efficient, Radiologist-Preferred MRI Reconstruction**<br>
 Rohan Sanda, Asad Aali, Andrew Johnston, Eduardo Reis, Gordon Wetzstein, Sara Fridovich-Keil
 <br>https://arxiv.org/TBD <br>
 
