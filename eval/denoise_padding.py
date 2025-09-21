@@ -62,7 +62,6 @@ def denoisedFromPatches(net, x, t_hat, latents_pos, class_labels, indices, pad=9
         output[0,:,z[0]:z[1], z[2]:z[3]] -= x_patch
     x_hat = x_hat + output
 
-    w = N - 2 * pad
     temp = t_goal + torch.randn_like(x_hat) * t_goal
     temp[:,:,pad:N-pad, pad:N-pad] = x_hat[:,:,pad:N-pad, pad:N-pad]
     return temp

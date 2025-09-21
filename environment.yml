@@ -1,4 +1,4 @@
-name: edm1
+name: padis-mri
 channels:
   - pytorch
   - nvidia

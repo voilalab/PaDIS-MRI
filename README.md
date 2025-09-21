@@ -1,27 +1,27 @@
-## Learning Image Priors through Patch-based Diffusion Models for Solving Inverse Problems<br><sub>Official PyTorch implementation</sub>
+## PaDIS-MRI: Patch-Based Diffusion for Data-Efficient, Radiologist-Preferred MRI Reconstruction<br>
 
-Our work has been accepted to [Neurips 2024](https://nips.cc/virtual/2024/poster/95843). 
+<!-- Our work has been accepted to [Neurips 2024](https://nips.cc/virtual/2024/poster/95843).  -->
 
-![Teaser image](./docs/reconstruction.png)
+![Teaser image](./docs/data_efficiency.png)
 
 **Learning Image Priors through Patch-based Diffusion Models for Solving Inverse Problems**<br>
-Jason Hu, Bowen Song, Xiaojian Xu, Liyue Shen, Jeffrey A. Fessler
-<br>https://arxiv.org/abs/2406.02462 <br>
+Rohan Sanda, Asad Aali, Andrew Johnston, Eduardo Reis, Gordon Wetzstein, Sara Fridovich-Keil
+<br>https://arxiv.org/TBD <br>
 
-Abstract: *Diffusion models can learn strong image priors from underlying data distribution and use them to solve inverse problems, but the training process is computationally expensive and requires lots of data. Such bottlenecks prevent most existing works from being feasible for high-dimensional and high-resolution data such as 3D images. This paper proposes a method to learn an efficient data prior for the entire image by training diffusion models only on patches of images. Specifically, we propose a patch-based position-aware diffusion inverse solver, called PaDIS, where we obtain the score function of the whole image through scores of patches and their positional encoding and utilize this as the prior for solving inverse problems. First of all, we show that this diffusion model achieves an improved memory efficiency and data efficiency while still maintaining the capability to generate entire images via positional encoding. Additionally, the proposed PaDIS model is highly flexible and can be plugged in with different diffusion inverse solvers (DIS). We demonstrate that the proposed PaDIS approach enables solving various inverse problems in both natural and medical image domains, including CT reconstruction, deblurring, and superresolution, given only patch-based priors. Notably, PaDIS outperforms previous DIS methods trained on entire image priors in the case of limited training data, demonstrating the data efficiency of our proposed approach by learning patch-based prior.*
+Abstract: *Magnetic resonance imaging (MRI) requires long acquisition times, raising costs, reducing accessibility, and making scans more susceptible to motion artifacts. Diffusion probabilistic models that learn data-driven priors can potentially assist in reducing acquisition time. However, they typically require large training datasets that can be prohibitively expensive to collect. Patch-based diffusion models have shown promise in learning effective data-driven priors over small real-valued datasets, but have not yet demonstrated clinical value in MRI. We extend the Patch-based Diffusion Inverse Solver (PaDIS) to complex-valued, multi-coil MRI reconstruction, and compare it against a state-of-the-art (SOTA) whole-image diffusion baseline (FastMRI-EDM) for undersampled MRI reconstruction on the FastMRI brain dataset. We show that PaDIS-MRI models trained on small datasets of as few as 25 k-space images outperforms FastMRI-EDM on image quality metrics (PSNR, SSIM, NRMSE), pixel-level uncertainty, cross-contrast generalization, and robustness to severe k-space undersampling. In a blinded study with three radiologists, PaDIS-MRI reconstructions were chosen as diagnostically superior in 91.7% of cases, compared to baselines (i) FastMRI-EDM and (ii) classical convex reconstruction with wavelet sparsity. These findings highlight the potential of patch-based diffusion priors for high‐fidelity MRI reconstruction in data‐scarce clinical settings where diagnostic confidence matters.*
 
 
 ## Requirements
 * Python libraries: See [environment.yml](./environment.yml) for exact library dependencies.
-* Also see [odl_env.yml](./odlstuff/odl_env.yml) for help on installing ODL package for running CT experiments.
-
-## Getting started
-First, create a folder called `training-runs` in the base directory. This will be where checkpoints are stored.
-
-*Please note that training and reconstruction of colored images is currently not supported but will be updated soon. Thanks for your patience!*
+* Also see [BART Installation Guide](https://mrirecon.github.io/bart/installation.html) for help on installing the BART (Berkeley Advanced Reconstruction Toolbox) package for MRI reconstruction tools.
 
 ### Preparing datasets
 The simplest way to use a custom dataset is to use a mat file. As specified on line 81 of [training_loop.py](./training/training_loop.py), the mat file should have a variable called 'images' storing all the grayscale images in a single 3D array. The first two dimensions should be the image size, and the third dimension should be the number of total training images. For larger datasets and other ways to process data, see [dataset.py](./training/dataset.py) for alternate data loader options.
+
+## Model setup
+First, create a folder called `training-runs` in the base directory. This will be where checkpoints are stored.
+
+*Please note that training and reconstruction of colored images is currently not supported but will be updated soon. Thanks for your patience!*
 
 ### Train Patch Diffusion
 
@@ -49,14 +49,14 @@ Here is one checkpoint for [CT images](https://drive.google.com/file/d/1fJOcqnOw
 ## Citation
 
 ```
-@article{hu2024padis,
-  title={Learning Image Priors through Patch-based Diffusion Models for Solving Inverse Problems},
-  author={Hu, Jason and Song, Bowen and Xu, Xiaojian and Shen, Liyue and Fessler, Jeffrey A.},
-  journal={arXiv preprint arXiv:2406.02462},
-  year={2024}
+@article{sanda2025padis-mri,
+  title={PaDIS-MRI: Patch-Based Diffusion for Data-Efficient, Radiologist-Preferred MRI Reconstruction},
+  author={Sanda, Rohan and Aali, Asad and Johnston, Andrew and Reis, Eduardo and Wetzstein, Gordon and Fridovich-Keil, Sara},
+  journal={arXiv preprint arXiv:TBD},
+  year={2025}
 }
 ```
 
 ## Acknowledgments
 
-We thank the [Patch-Diffusion](https://github.com/Zhendong-Wang/Patch-Diffusion) authors for providing a great code base.
+We thank the [PaDIS](https://neurips.cc/virtual/2024/poster/95843) and [Patch-Diffusion](https://github.com/Zhendong-Wang/Patch-Diffusion) authors for providing a great code base.
