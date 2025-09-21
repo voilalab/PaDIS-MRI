@@ -20,11 +20,17 @@ Abstract: *Magnetic resonance imaging (MRI) requires long acquisition times, rai
 2. Begin by downloading the brain, multicoil training and validation datasets from the [NYU Langone Health fastMRI Dataset](https://fastmri.med.nyu.edu/) to the above directory. In this work, we use *brain_multicoil_train_batch_9* and *brain_multicoil_val_batch_1*. 
 3. Unzip the files to get sets of training and validation ```.h5``` files. 
 4. Run the following commands from ROOT to generate the each dataset: 
-  - Training: ```python data/brain_train_data.py --h5_folder /data/datasets/multicoil_train --num_slices 1 --output_root /data/datasets/fastmri --max_volumes 200```
-  - Validation: ```python data/brain_val_data.py --h5_folder /data/datasets/multicoil_val  --output_root /data/datasets/fastmri --contrast t2```
+  - Training: 
+  ```bash
+  python data/brain_train_data.py --h5_folder /data/datasets/multicoil_train --num_slices 1 --output_root /data/datasets/fastmri --max_volumes 200
+  ```
+  - Validation: 
+  ```bash
+  python data/brain_val_data.py --h5_folder /data/datasets/multicoil_val  --output_root /data/datasets/fastmri --contrast t2
+  ```
 
 ### Train Patch Diffusion
-To train PaDIS-MRI or FastMRI-EDM from scratch, modify the shell scripts ```bash/train_padis.sh``` or ```bash/train_edm.sh``` with your data and output paths as well as desired hyperparameters. The default settings are those used in our paper. 
+To train PaDIS-MRI or FastMRI-EDM from scratch, modify the shell scripts [train_padis.sh](./bash/train_padis.sh) or [train_edm.sh](./bash/train_edm.sh) with your data and output paths as well as desired hyperparameters. The default settings are those used in our paper. 
 
 From ROOT, run:
 ```bash
