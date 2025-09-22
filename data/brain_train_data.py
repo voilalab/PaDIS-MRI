@@ -1,8 +1,6 @@
 import sys
 import os
 os.environ["OMP_NUM_THREADS"] = "1"
-os.environ['TOOLBOX_PATH'] = '/home/rohan/bart/bart-0.9.00'
-sys.path.append('/home/rohan/bart/bart-0.9.00/python')
 import numpy as np
 import h5py
 import sigpy as sp
@@ -11,6 +9,10 @@ import random
 import argparse
 import matplotlib.pyplot as plt
 from tqdm import tqdm as tqdm_base
+
+sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
+from dnnlib.util import configure_bart
+configure_bart()
 
 from bart import bart
 import torch

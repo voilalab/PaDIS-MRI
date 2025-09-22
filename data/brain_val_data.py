@@ -1,7 +1,5 @@
 import sys
 import os
-os.environ['TOOLBOX_PATH'] = '/home/rohan/bart/bart-0.9.00'
-sys.path.append('/home/rohan/bart/bart-0.9.00/python')
 import numpy as np
 import h5py
 import sigpy as sp
@@ -9,6 +7,10 @@ import glob
 import random
 import argparse
 import matplotlib.pyplot as plt
+
+sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
+from dnnlib.util import configure_bart
+configure_bart()
 
 from bart import bart
 import torch

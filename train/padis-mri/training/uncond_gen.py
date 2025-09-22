@@ -2,7 +2,7 @@ import os
 import sys
 
 sys.path.append(os.path.join(os.path.dirname(__file__), '..', '..', '..', 'eval'))
-from denoise_padding import denoisedFromPatches, getIndices
+from eval.denoise_padding import denoisedFromPatches, getIndices
 
 import torch
 import torch.nn.functional as F

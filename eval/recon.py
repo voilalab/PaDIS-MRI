@@ -8,8 +8,10 @@ import matplotlib.pyplot as plt
 from typing import Optional, Tuple
 
 
-os.environ['TOOLBOX_PATH'] = '/home/rohan/bart/bart-0.9.00'
-sys.path.append('/home/rohan/bart/bart-0.9.00/python')
+sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
+from dnnlib.util import configure_bart
+configure_bart()
+
 from bart import bart
 
 from inverse_operators import *

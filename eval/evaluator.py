@@ -23,9 +23,8 @@ padis_path = os.path.join(os.path.dirname(__file__), '..')
 sys.path.insert(0, padis_path)
 import dnnlib
 
-
-os.environ['TOOLBOX_PATH'] = '/home/rohan/bart/bart-0.9.00'
-sys.path.append('/home/rohan/bart/bart-0.9.00/python')
+from dnnlib.util import configure_bart
+configure_bart()
 from bart import bart
 
 from inverse_operators import *

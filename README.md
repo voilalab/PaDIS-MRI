@@ -15,6 +15,16 @@ Abstract: *Magnetic resonance imaging (MRI) requires long acquisition times, rai
 * Python libraries: See [environment.yml](./environment.yml) for exact library dependencies.
 * Also see [BART Installation Guide](https://mrirecon.github.io/bart/installation.html) for help on installing the BART (Berkeley Advanced Reconstruction Toolbox) package for MRI reconstruction tools.
 
+### Initial Setup
+1. Create conda environment: 
+```bash
+conda env create -f environment.yml
+```
+
+2. Set path to BART environment in 
+
+
+
 ### Preparing datasets
 1. Create a data directory: 
 ```bash

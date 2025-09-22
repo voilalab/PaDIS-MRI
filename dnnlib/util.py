@@ -21,10 +21,44 @@ import tempfile
 import urllib
 import urllib.request
 import uuid
+from pathlib import Path
 
 from distutils.util import strtobool
 from typing import Any, List, Tuple, Union, Optional
 
+DEFAULT_BART = '/home/rohan/bart/bart-0.9.00'
+
+def configure_bart(path: str | None = None) -> str:
+    """
+    Ensure BART toolbox is discoverable.
+    Priority:
+      1) explicit path arg
+      2) $BART_TOOLBOX (or legacy $TOOLBOX_PATH)
+      3) DEFAULT_BART
+    Returns the resolved path it configured.
+    """
+    bart_root = (
+        path
+        or os.getenv("BART_TOOLBOX")
+        or os.getenv("TOOLBOX_PATH")
+        or DEFAULT_BART
+    )
+    bart_root = str(Path(bart_root).expanduser().resolve())
+
+    os.environ["TOOLBOX_PATH"] = bart_root  
+    py_dir = str(Path(bart_root) / "python")
+    if py_dir not in sys.path:
+        sys.path.insert(0, py_dir)
+
+    try:
+        from bart import bart 
+    except Exception as e:
+        raise RuntimeError(
+            "Could not import BART from TOOLBOX_PATH="
+            f"{bart_root}. Set $BART_TOOLBOX or pass a path to configure_bart()."
+        ) from e
+
+    return bart_root
 
 # Util classes
 # ------------------------------------------------------------------------------------------
