@@ -90,7 +90,7 @@ After the checkpoints have been trained, perform reconstruction using [run.py](.
   ```
 2. Run on the T2 eval set using: 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python run.py \
+CUDA_VISIBLE_DEVICES=0 python eval/run.py \
   --algo padis \
   --model_path <PATH_TO_CHECKPOINT>/network-snapshot.pkl \
   --val_dir /data/datasets/fastmri/val_t2/32dB \
@@ -103,7 +103,7 @@ CUDA_VISIBLE_DEVICES=0 python run.py \
 
 3. Run on the T1-FLAIR eval set using:
 ```bash
-CUDA_VISIBLE_DEVICES=0 python run.py \
+CUDA_VISIBLE_DEVICES=0 python eval/run.py \
   --algo padis \
   --model_path <PATH_TO_CHECKPOINT>/network-snapshot.pkl \
   --val_dir /data/datasets/fastmri/val_t1-flair_subsamp/32dB \
@@ -116,7 +116,7 @@ CUDA_VISIBLE_DEVICES=0 python run.py \
 
 4. Repeat for FastMRI-EDM checkpoint:
 ```bash
-CUDA_VISIBLE_DEVICES=0 python run.py \
+CUDA_VISIBLE_DEVICES=0 python eval/run.py \
   --algo edm \
   --model_path <PATH_TO_CHECKPOINT>/network-snapshot.pkl \
   --val_dir /data/datasets/fastmri/val_t2/32dB \
@@ -127,7 +127,7 @@ CUDA_VISIBLE_DEVICES=0 python run.py \
   --gpus 0
 ```
 ```bash
-CUDA_VISIBLE_DEVICES=0 python run.py \
+CUDA_VISIBLE_DEVICES=0 python eval/run.py \
   --algo edm \
   --model_path <PATH_TO_CHECKPOINT>/network-snapshot.pkl \
   --val_dir /data/datasets/fastmri/val_t1-flair_subsamp/32dB \
@@ -142,7 +142,7 @@ CUDA_VISIBLE_DEVICES=0 python run.py \
   - First edit the paths to the ```results.json``` files. 
   - Then run:
   ```bash
-  python pairwise.py
+  python eval/pairwise.py --config eval/paths.json 
   ```
 
 
