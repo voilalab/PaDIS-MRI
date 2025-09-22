@@ -134,7 +134,6 @@ CUDA_VISIBLE_DEVICES=0 python run.py \
   ```bash
   python pairwise.py
   ```
-```
 
 Here are checkpoints for the PaDIS-MRI and FastMRI-EDM at 200 slices [Google Drive](https://drive.google.com/drive/folders/1zIuqD71e0EVBpb8JWkPqm3NQ_34Aa0ou?usp=sharing).
 
