@@ -73,14 +73,70 @@ bash bash/train_edm.sh
 
 ### Evaluation
 
-After the checkpoint has been trained, perform image reconstruction with `inverse_nodist.py`. Create a new directory called image_dir containing png files consisting of the testing dataset; the reconstruction algorithm will be run on all images inside this directory. For example:
-```.bash
-# Perform 20 view CT reconstruction
-python3 inverse_nodist.py --network=training-runs/67-ctaxial/network-snapshot-000800.pkl --outdir=results --image_dir=image_dir --image_size=256 --views=20 --name=ct_parbeam --steps=100 --sigma_min=0.003 --sigma_max=10 --zeta=0.3 --pad=24 --psize=56
-
+After the checkpoints have been trained, perform reconstruction using [run.py](./eval/run.py).
+1. Create a directory to save reconstruction results in ROOT:
+  ```bash
+  mkdir mri_recon
+  ```
+2. Run on the T2 eval set using: 
+```bash
+CUDA_VISIBLE_DEVICES=0 python run.py \
+  --algo padis \
+  --model_path <PATH_TO_CHECKPOINT>/network-snapshot.pkl \
+  --val_dir /data/datasets/fastmri/val_t2/32dB \
+  --image_size 384 --pad 64 --psize 64 \
+  --val_count 50 --zeta 3.0 --steps 104 \
+  --save_dir /home/mri_recon/padismri_d200/t2 \
+  --run_evaluate \
+  --gpus 0
 ```
 
-Here is one checkpoint for [CT images](https://drive.google.com/file/d/1fJOcqnOw3EFPKj9vX_hdGvB8r-Oz4_yJ/view?usp=sharing).
+3. Run on the T1-FLAIR eval set using:
+```bash
+CUDA_VISIBLE_DEVICES=0 python run.py \
+  --algo padis \
+  --model_path <PATH_TO_CHECKPOINT>/network-snapshot.pkl \
+  --val_dir /data/datasets/fastmri/val_t1-flair_subsamp/32dB \
+  --image_size 384 --pad 64 --psize 64 \
+  --val_count 32 --zeta 3.0 --steps 104 \
+  --save_dir /home/mri_recon/padismri_d200/t1-flair \
+  --run_evaluate \
+  --gpus 0
+```
+
+4. Repeat for FastMRI-EDM checkpoint:
+```bash
+CUDA_VISIBLE_DEVICES=0 python run.py \
+  --algo edm \
+  --model_path <PATH_TO_CHECKPOINT>/network-snapshot.pkl \
+  --val_dir /data/datasets/fastmri/val_t2/32dB \
+  --image_size 384 \
+  --val_count 50 --zeta 3.0 --steps 104 \
+  --save_dir /home/mri_recon/fastmri_edm_d200/t2 \
+  --run_evaluate \
+  --gpus 0
+```
+```bash
+CUDA_VISIBLE_DEVICES=0 python run.py \
+  --algo edm \
+  --model_path <PATH_TO_CHECKPOINT>/network-snapshot.pkl \
+  --val_dir /data/datasets/fastmri/val_t1-flair_subsamp/32dB \
+  --image_size 384  \
+  --val_count 32 --zeta 3.0 --steps 104 \
+  --save_dir /home/mri_recon/fastmri_edm_d200/t1-flair \
+  --run_evaluate \
+  --gpus 0
+```
+
+5. Compute mean and standard deviation of pairwise differences. 
+  - First edit the paths to the ```results.json``` files. 
+  - Then run:
+  ```bash
+  python pairwise.py
+  ```
+```
+
+Here are checkpoints for the PaDIS-MRI and FastMRI-EDM at 200 slices [Google Drive](https://drive.google.com/drive/folders/1zIuqD71e0EVBpb8JWkPqm3NQ_34Aa0ou?usp=sharing).
 
 ## Citation
 
