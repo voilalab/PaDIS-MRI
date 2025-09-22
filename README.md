@@ -79,6 +79,8 @@ bash bash/train_edm.sh
 
 [Wandb](https://wandb.ai/) can be used to track progress. Please see the relevant training scripts ([fastmri-train.py](./train/fastmri-edm/train.py) and [padismri-train.py](./train/padis-mri/train.py)) for more information on the hyperparameters.
 
+Here are checkpoints for the PaDIS-MRI and FastMRI-EDM at 200 slices [Google Drive](https://drive.google.com/drive/folders/1zIuqD71e0EVBpb8JWkPqm3NQ_34Aa0ou?usp=sharing).
+
 ### Evaluation
 
 After the checkpoints have been trained, perform reconstruction using [run.py](./eval/run.py).
@@ -143,7 +145,6 @@ CUDA_VISIBLE_DEVICES=0 python run.py \
   python pairwise.py
   ```
 
-Here are checkpoints for the PaDIS-MRI and FastMRI-EDM at 200 slices [Google Drive](https://drive.google.com/drive/folders/1zIuqD71e0EVBpb8JWkPqm3NQ_34Aa0ou?usp=sharing).
 
 ## Citation
 
