@@ -106,7 +106,7 @@ def training_loop(
     # Load dataset.
     dist.print0('Loading dataset...')
 
-    mypath = dataset_kwargs.get('path', '/data/datasets/fastmri/brain_train_t2_d384_s500/32dB/noisy.pt')
+    mypath = dataset_kwargs.get('path', '/data/datasets/fastmri/brain_train_t2_d384_s500/32dB') + f'/noisy.pt'
     imsize = 384
     dataset_obj = ImageFolderDatasetX(mypath, imsize + 2*pad_width, pad=pad_width, channels=2, imsize=imsize)
 

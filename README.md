@@ -19,11 +19,9 @@ Abstract: *Magnetic resonance imaging (MRI) requires long acquisition times, rai
 1. Create conda environment: 
 ```bash
 conda env create -f environment.yml
+conda activate padis-mri
 ```
-
-2. Set path to BART environment in 
-
-
+2. Set path to BART environment in [util.py](./dnnlib/util.py). 
 
 ### Preparing datasets
 1. Create a data directory: 
@@ -49,14 +47,14 @@ mkdir /data/datasets/fastmri
 
     - Then run the following to process the remaining T1+FLAIR volumes:
       ```bash
-      python data/brain_val_data.py --h5_folder /data/datasets/multicoil_val  --output_root /data/datasets/fastmri --contrast t1-flair
+      python data/brain_val_data.py --h5_folder /data/datasets/fastmri/multicoil_val  --output_root /data/datasets/fastmri --contrast t1-flair
       ```
 
     This will create the t1-flair evaluation set at ```/data/datasets/fastmri/val_t1-flair/32dB```.
   
     - Finally, run the following command to subsample 32 T1+FLAIR samples (25 T1 and 7 FLAIR) to use in the evaluation set. 
       ```bash
-      python data/subsample_val_by_contrast.py
+      python data/subsample_val_by_contrast.py --i /data/datasets/fastmri/val_t1-flair/32dB -o /data2/rohan/val_t1-flair_subsamp
       ```
       This will create the subsampled t1-flair evaluation set at ```/data/datasets/fastmri/val_t1-flair_subsamp/32dB```.
 

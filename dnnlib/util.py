@@ -28,7 +28,7 @@ from typing import Any, List, Tuple, Union, Optional
 
 DEFAULT_BART = '/home/rohan/bart/bart-0.9.00'
 
-def configure_bart(path: str | None = None) -> str:
+def configure_bart(path: Optional[str] = None) -> str:
     """
     Ensure BART toolbox is discoverable.
     Priority:

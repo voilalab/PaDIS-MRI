@@ -9,6 +9,7 @@
 paper "Elucidating the Design Space of Diffusion-Based Generative Models"."""
 
 import os
+import sys
 import re
 import json
 import click

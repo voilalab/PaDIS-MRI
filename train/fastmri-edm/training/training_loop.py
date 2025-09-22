@@ -22,7 +22,7 @@ from torch_utils import distributed as dist
 from torch_utils import training_stats
 from torch_utils import misc
 import wandb
-from uncond_gen import dps_uncond_edm
+from .uncond_gen import dps_uncond_edm
 
 #----------------------------------------------------------------------------
 
