@@ -30,7 +30,7 @@ mkdir /data/datasets/fastmri
 ```
 2. Begin by downloading the brain, multicoil training and validation datasets from the [NYU Langone Health fastMRI Dataset](https://fastmri.med.nyu.edu/) to the above directory. In this work, we use *brain_multicoil_train_batch_9* and *brain_multicoil_val_batch_1*. 
 3. Unzip the files to get sets of training and validation ```.h5``` files in ```multicoil_train``` and ```multicoil_val```, respectively. 
-4. Run the following commands from ROOT to generate a training dataset of particular size. The example command below will generate a dataset of 200 slices (1 slice from each of 200 randomly sampled volumes (containing a mix of contrast types) in the ```multicoil_train``` directory). Training dataset images are normalized using an ACS region of 24 using the BART toolkit.
+4. Run the following commands from ROOT to generate a training dataset of particular size. The example command below will generate a dataset of 200 slices (1 slice from each of 200 randomly sampled volumes (containing a mix of contrast types) in the ```multicoil_train``` directory). 
   - Training: 
   ```bash
   python data/brain_train_data.py --h5_folder /data/datasets/fastmri/multicoil_train --num_slices 1 --output_root /data/datasets/fastmri --max_volumes 200
