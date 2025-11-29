@@ -199,7 +199,26 @@ class ImageFolderDatasetX(Dataset):
                                pad_width=((0, 0), (0, 0), (pad, pad), (pad, pad)), 
                                mode="constant", 
                                constant_values=0)
-    
+        
+        # Changes for variance map loading
+        map_path = os.path.join(os.path.dirname(data_path), "sampling_maps.pt")
+        if os.path.exists(map_path):
+            print(f"Loading Spectral Sampling Maps from: {map_path}")
+            # Shape: [N, H, W]
+            maps_tensor = torch.load(map_path).numpy().astype(np.float32)
+            
+            # Apply SAME padding to maps as images
+            # Maps are [N, H, W], so pad_width is ((0,0), (pad,pad), (pad,pad))
+            self.sampling_maps = np.pad(maps_tensor,
+                                        pad_width=((0, 0), (pad, pad), (pad, pad)),
+                                        mode="constant",
+                                        constant_values=0)
+            print(f"Maps Loaded. Shape: {self.sampling_maps.shape}")
+        else:
+            print(f"No sampling_maps.pt found at {map_path}. Using uniform sampling.")
+            self.sampling_maps = None
+        # End changes
+        
         self.num_examples = self.all_data.shape[0]  # Number of examples.
         self.channels = self.all_data.shape[1]      # Should be 2 (real + imaginary).
         self.height = self.all_data.shape[2]       # Padded height.
@@ -243,4 +262,28 @@ class ImageFolderDatasetX(Dataset):
 
     def _load_raw_labels(self):
         return NotImplementedError
+    
+    def __getitem__(self, idx):
+        raw_idx = self._raw_idx[idx]
+        image = self._load_raw_image(raw_idx)
+        assert isinstance(image, np.ndarray)
+        assert list(image.shape) == self.image_shape
+        
+        if self._xflip[idx]:
+            assert image.ndim == 3 # CHW
+            image = image[:, :, ::-1]
+
+        label = self.get_label(idx)
+
+        # Handle Map
+        map_item = None
+        if self.sampling_maps is not None:
+            map_item = self.sampling_maps[raw_idx]
+            if self._xflip[idx]:
+                map_item = map_item[:, ::-1] # HW flip
+            
+            # Make map contiguous for safer torch operations later
+            map_item = map_item.copy()
+
+        return image.copy(), label, map_item       
         

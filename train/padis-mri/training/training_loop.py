@@ -1,9 +1,6 @@
 # ---------------------------------------------------------------
 # Modified from:
 # https://github.com/jasonhu4/PaDIS/blob/main/training/training_loop.py
-#
-# The license for the original version of this file can be
-# found here: https://github.com/jasonhu4/PaDIS/blob/main/LICENSE.
 # ---------------------------------------------------------------
 
 """Main training loop."""
@@ -92,7 +89,9 @@ def training_loop(
         wandb.init(
             project="PaDIS-MRI",
             config={
-                "total_kimg": total_kimg
+                "total_kimg": total_kimg,
+                "batch_size": batch_size,
+                "spectral_sampling": True 
             },
         )
 
@@ -132,7 +131,7 @@ def training_loop(
         net_input_channels = img_channels + hash_channels
     else:
         # PaDIS-MRI case (two channels + positional encodings for real, complex)
-        net_input_channels = img_channels + 2 # this accounts for positional encodings, which are concatenated in channel dimension.
+        net_input_channels = img_channels + 2 
     
     interface_kwargs = dict(img_resolution=img_resolution,
                             img_channels=net_input_channels,
@@ -140,7 +139,7 @@ def training_loop(
                             label_dim=dataset_obj.label_dim)
     print(network_kwargs)
     print(interface_kwargs)
-    net = dnnlib.util.construct_class_by_name(**network_kwargs, **interface_kwargs) # subclass of torch.nn.Module
+    net = dnnlib.util.construct_class_by_name(**network_kwargs, **interface_kwargs) 
     net.train().requires_grad_(True).to(device)
 
     if dist.get_rank() == 0:
@@ -149,15 +148,15 @@ def training_loop(
             sigma = torch.ones([batch_gpu], device=device)
             x_pos = torch.zeros([batch_gpu, 2, net.img_resolution, net.img_resolution], device=device)
             labels = torch.zeros([batch_gpu, net.label_dim], device=device)
-            print(f"Shape of images: {images[:,:,pad_width:imsize+pad_width, pad_width:imsize+pad_width].shape}")  # Should be [batch_size, 2, 384, 384]
+            print(f"Shape of images: {images[:,:,pad_width:imsize+pad_width, pad_width:imsize+pad_width].shape}")  
 
             misc.print_module_summary(net, [images[:,:,pad_width:imsize+pad_width, pad_width:imsize+pad_width], sigma, x_pos[:,:,pad_width:imsize+pad_width, pad_width:imsize+pad_width], labels], max_nesting=2)
 
     # Setup optimizer.
     dist.print0('Setting up optimizer...')
-    loss_fn = dnnlib.util.construct_class_by_name(**loss_kwargs) # training.loss.(VP|VE|EDM)Loss
-    optimizer = dnnlib.util.construct_class_by_name(params=net.parameters(), **optimizer_kwargs) # subclass of torch.optim.Optimizer
-    augment_pipe = dnnlib.util.construct_class_by_name(**augment_kwargs) if augment_kwargs is not None else None # training.augment.AugmentPipe
+    loss_fn = dnnlib.util.construct_class_by_name(**loss_kwargs) 
+    optimizer = dnnlib.util.construct_class_by_name(params=net.parameters(), **optimizer_kwargs) 
+    augment_pipe = dnnlib.util.construct_class_by_name(**augment_kwargs) if augment_kwargs is not None else None 
     ddp = torch.nn.parallel.DistributedDataParallel(net, device_ids=[device], broadcast_buffers=False)
     ema = copy.deepcopy(net).eval().requires_grad_(False)
 
@@ -191,7 +190,7 @@ def training_loop(
     dist.update_progress(cur_nimg // 1000, total_kimg)
     stats_jsonl = None
     batch_mul_dict = {512: 1, 256: 1, 128: 4, 96: 8, 64: 16, 56: 16, 48: 16, 32: 32, 24: 32, 16: 64}
-    # added for full image: 
+    
     if padding == 0: batch_mul_dict[img_resolution] = 1
     
     user_supplied = (patch_list is not None) and (patch_probs is not None)
@@ -225,7 +224,7 @@ def training_loop(
                 patch_list = np.array([img_resolution])
                 p_list     = np.array([1.0])
                 
-            batch_mul_avg = np.sum(np.array(p_list) * np.array([4, 2, 1]))  # 2
+            batch_mul_avg = np.sum(np.array(p_list) * np.array([4, 2, 1])) 
             
     while True:
 
@@ -242,13 +241,30 @@ def training_loop(
                 else:
                     patch_size = int(np.random.choice(patch_list, p=p_list))
 
-                batch_mul = batch_mul_dict[patch_size] #// batch_mul_dict[img_resolution]
-                images, labels = [], []
+                batch_mul = batch_mul_dict[patch_size] 
+                images, labels, maps = [], [], []
                 for _ in range(batch_mul):
-                    images_, labels_ = next(dataset_iterator)
-                    images.append(images_), labels.append(labels_)
+                    # Unpack (img, label, map) from dataset
+                    data_tuple = next(dataset_iterator)
+                    images_, labels_, maps_ = data_tuple
+                    
+                    images.append(images_)
+                    labels.append(labels_)
+                    
+                    # Maps might be None if file wasn't found
+                    if maps_ is not None:
+                        maps.append(maps_)
+                    else:
+                        maps.append(None)
+                        
                 images, labels = torch.cat(images, dim=0), torch.cat(labels, dim=0)
-                del images_, labels_
+                
+                # Handle map batching
+                if maps[0] is not None:
+                    maps = torch.cat(maps, dim=0).to(device)
+                else:
+                    maps = None
+                
                 images = images.to(device).to(torch.float32)
 
                 if train_on_latents:
@@ -258,10 +274,10 @@ def training_loop(
 
                 labels = labels.to(device)
                 
-                #added for full-image support
+                # Pass sampling_maps to loss function
                 if isinstance(loss_fn, Patch_EDMLoss):
                     loss = loss_fn(net=ddp, images=images, patch_size=patch_size, resolution=img_resolution,
-                               labels=labels, augment_pipe=augment_pipe)
+                                   labels=labels, augment_pipe=augment_pipe, sampling_maps=maps)
                 else:
                     loss = loss_fn(net=ddp, images=images, labels=labels, augment_pipe=augment_pipe)
 
@@ -333,12 +349,12 @@ def training_loop(
                     pickle.dump(data, f)
                     
                 samples_cplx = dps_uncond(
-                    net=ema,           # or net, but typically EMA is used for sampling
-                    batch_size=1,      # small batch
-                    resolution=384,    # match training
+                    net=ema,           
+                    batch_size=1,      
+                    resolution=384,    
                     psize=96,
                     pad=96,
-                    num_steps=65,      # fewer steps for speed
+                    num_steps=65,      
                     sigma_min=0.003,
                     sigma_max=10,
                     rho=7,
@@ -380,5 +396,3 @@ def training_loop(
     # Done.
     dist.print0()
     dist.print0('Exiting...')
-
-#----------------------------------------------------------------------------
