@@ -90,7 +90,7 @@ def dps2(
 
             # score function calculation
             D_cplx = torch.complex(D_real[:, 0], D_real[:, 1]).unsqueeze(1)
-            score = (D_cplx - x) / (t_cur ** 2)
+            score = (D_cplx - x_noisy) / (t_cur ** 2)
 
             cropped_x0hat = D_real if pad == 0 else D_real[:, :, pad:pad+w, pad:pad+w]
 
@@ -248,7 +248,7 @@ def dps_edm(
         
         # score calc
         den_cplx = torch.complex(den_real[:,0], den_real[:,1]).unsqueeze(1)
-        score = (den_cplx - x) / (t_cur**2)
+        score = (den_cplx - x_noisy) / (t_cur**2)
 
         # measurement‐consistency
         Ax = inverseop.forward(den_real)
@@ -261,7 +261,7 @@ def dps_edm(
         x_mid = x + (alpha/2) * score - (zeta / torch.sqrt(sse)[:,None,None,None]) * grad_l
 
         # diffusion update
-        if i < num_steps-1:
+        if i < total_iters-1:
             x = x_mid + torch.sqrt(alpha) * randn_like(x_mid)
         else:
             x = x_mid
